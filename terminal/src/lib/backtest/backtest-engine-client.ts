@@ -118,16 +118,19 @@ export async function getPropFirmPresets(): Promise<PropFirmRule[]> {
   }
 }
 
+function isStressDomainError(msg: string): boolean {
+  return /STRESS_TOO_FEW_TRADES|STRESS_INVALID_TRADES|at least 3 closed trades/i.test(msg);
+}
+
 export async function runStressTest(request: StressTestRequest): Promise<StressTestResult> {
   if (!isTauriRuntime()) return runJsFallbackStressTest(request);
   try {
     const res = await tauriInvoke<Omit<StressTestResult, 'engine'>>('backtest_run_stress_test', { request });
     return { ...res, engine: 'rust' };
   } catch (err) {
-    // Only fall back when command is absent (e.g. older dev binary before reload); surface domain errors cleanly
     const msg = err instanceof Error ? err.message : String(err);
-    if (/unknown command|not found/i.test(msg)) return runJsFallbackStressTest(request);
-    throw err;
+    if (isStressDomainError(msg)) throw err;
+    return runJsFallbackStressTest(request);
   }
 }
 
@@ -148,7 +151,7 @@ export async function matchPropFirms(
     return { ...res, engine: 'rust' };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (/unknown command|not found/i.test(msg)) return runJsFallbackPropMatch(trades, initialCapital, simulations, seed);
-    throw err;
+    if (isStressDomainError(msg)) throw err;
+    return runJsFallbackPropMatch(trades, initialCapital, simulations, seed);
   }
 }

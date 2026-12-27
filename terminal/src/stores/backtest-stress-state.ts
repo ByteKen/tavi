@@ -4,7 +4,10 @@ import {
   matchPropFirms,
   runStressTest,
 } from '@/lib/backtest/backtest-engine-client';
-import { DEFAULT_PROP_FIRM_PRESETS } from '@/lib/backtest/backtest-stress-fallback';
+import {
+  DEFAULT_PROP_FIRM_PRESETS,
+  runJsFallbackPropMatch,
+} from '@/lib/backtest/backtest-stress-fallback';
 import type {
   PropFirmMatchSummary,
   PropFirmRule,
@@ -31,14 +34,17 @@ const DEFAULT_CUSTOM_RULE: PropFirmRule = {
 };
 
 function toStressTrades(report: BacktestReport): StressTradeInput[] {
-  return report.trades.map((t) => ({
-    netPnl: t.netPnl,
-    entryTime: t.entryTime,
-    exitTime: t.exitTime,
-  }));
+  return report.trades
+    .filter((t) => Number.isFinite(t.netPnl))
+    .map((t) => ({
+      netPnl: t.netPnl,
+      entryTime: Number.isFinite(t.entryTime) ? Math.trunc(t.entryTime) : 0,
+      exitTime: Number.isFinite(t.exitTime) ? Math.trunc(t.exitTime) : 0,
+    }));
 }
 
-function reportKey(report: BacktestReport): string {
+export function computeStressReportKey(report: BacktestReport | null): string | null {
+  if (!report || report.error) return null;
   const first = report.trades[0]?.id ?? '';
   const last = report.trades[report.trades.length - 1]?.id ?? '';
   return `${report.scriptId}|${report.symbol}|${report.timeframe}|${report.trades.length}|${report.metrics.netProfit.toFixed(2)}|${first}|${last}`;
@@ -131,11 +137,20 @@ export const useBacktestStressStore = create<BacktestStressStore>((set, get) => 
         });
         return;
       }
-      const key = reportKey(report);
-      if (!force && get().evaluatedReportKey === key && get().matchSummary && get().activeResult) return;
+      const key = computeStressReportKey(report);
+      if (!key) return;
+      const prev = get();
+      if (!force && prev.evaluatedReportKey === key && prev.matchSummary && prev.activeResult) return;
 
-      const { selectedRuleId, simulations, seed } = get();
-      set({ loadingMatch: true, loadingStress: true, error: null, evaluatedReportKey: key });
+      const { selectedRuleId, simulations, seed } = prev;
+      const isNewReport = prev.evaluatedReportKey !== key;
+      set({
+        loadingMatch: true,
+        loadingStress: true,
+        error: null,
+        evaluatedReportKey: key,
+        ...(isNewReport ? { matchSummary: null, activeResult: null } : {}),
+      });
       const trades = toStressTrades(report);
       const matchPromise = matchPropFirms(trades, report.config.initialCapital, simulations, seed)
         .then((summary) => {
@@ -143,7 +158,13 @@ export const useBacktestStressStore = create<BacktestStressStore>((set, get) => 
           set({ matchSummary: summary, loadingMatch: false });
         })
         .catch(() => {
-          if (get().evaluatedReportKey === key) set({ loadingMatch: false });
+          if (get().evaluatedReportKey !== key) return;
+          try {
+            const fallback = runJsFallbackPropMatch(trades, report.config.initialCapital, simulations, seed);
+            set({ matchSummary: fallback, loadingMatch: false });
+          } catch {
+            set({ loadingMatch: false });
+          }
         });
 
       await Promise.all([matchPromise, runSingle(report, selectedRuleId, simulations, seed)]);

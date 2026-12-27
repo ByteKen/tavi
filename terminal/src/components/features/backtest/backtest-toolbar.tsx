@@ -62,8 +62,8 @@ export function BacktestToolbar(props: BacktestToolbarProps) {
   const showAiLoopBadge = subTab === 'loop' && loopAiActive;
 
   return (
-    <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-line bg-surface px-2.5">
-      <div className="flex shrink-0 items-center gap-1.5">
+    <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-line bg-surface px-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
         {showAiLoopBadge ? (
           <div className="inline-flex h-[24px] items-center gap-1.5 rounded-[5px] border border-bull/35 bg-bull/10 px-2.5 text-[10.5px] font-medium text-bull-bright">
             <RefreshCw className={cn('h-3 w-3', loopRunning && 'animate-spin')} />
@@ -109,7 +109,7 @@ export function BacktestToolbar(props: BacktestToolbarProps) {
                 type="button"
                 onClick={() => onSelectSubTab(t.id)}
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-[3.5px] px-2.5 py-0.5 font-medium transition-colors cursor-pointer whitespace-nowrap',
+                  'inline-flex items-center gap-1 rounded-[3.5px] px-2 py-0.5 font-medium transition-colors cursor-pointer whitespace-nowrap',
                   active
                     ? 'bg-elevated text-ink shadow-xs ring-1 ring-inset ring-line-focus/60'
                     : 'text-ink-muted hover:text-ink-secondary',
@@ -162,7 +162,7 @@ export function BacktestToolbar(props: BacktestToolbarProps) {
             )}
           >
             {onChartVisible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-            <span>Chart</span>
+            <span className="hidden 2xl:inline">Chart</span>
           </button>
         )}
 
@@ -184,7 +184,7 @@ export function BacktestToolbar(props: BacktestToolbarProps) {
             onClick={onRun}
             title={
               isStale
-                ? 'Settings, script, or symbol changed — click to re-run backtest'
+                ? 'Settings, script, or sample window changed - click to re-run backtest'
                 : hasReport
                   ? 'Re-run strategy backtest on latest candles'
                   : 'Run strategy backtest'
@@ -211,7 +211,7 @@ export function BacktestToolbar(props: BacktestToolbarProps) {
             ) : hasReport ? (
               <>
                 <RotateCw className="h-3 w-3" />
-                <span>{isStale ? 'Apply & Re-run' : 'Re-run'}</span>
+                <span>Re-run</span>
               </>
             ) : (
               <>

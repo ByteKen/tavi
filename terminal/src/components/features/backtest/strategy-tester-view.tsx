@@ -8,9 +8,10 @@ import { parseCsvOhlcv } from '@/lib/backtest/csv-ohlcv-parser';
 import { isStrategyCode } from '@/lib/backtest/strategy-backtest-runner';
 import { isTauriRuntime } from '@/lib/bridge/mt5-client';
 import { exportTextFile } from '@/lib/desktop-export';
-import { MAX_DEEP_WAREHOUSE_BARS, useBacktestStore } from '@/stores/backtest-state';
+import { backtestSeriesKey, MAX_DEEP_WAREHOUSE_BARS, useBacktestStore } from '@/stores/backtest-state';
 import { useBacktestLoopStore } from '@/stores/backtest-loop-state';
-import { useBacktestStressStore } from '@/stores/backtest-stress-state';
+import { computeStressReportKey, useBacktestStressStore } from '@/stores/backtest-stress-state';
+import { isApiDataSourceReady, useDataSourceStore } from '@/stores/data-source-state';
 import { useScriptStore } from '@/stores/script-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { BacktestErrorState, BacktestIdleState } from './backtest-empty-state';
@@ -26,12 +27,10 @@ import { computeDateCoverage, resolveEffectiveBarCount } from './backtest-view-u
 import type { BacktestSubTab } from './backtest-toolbar';
 
 export function StrategyTesterView() {
-  const { symbol, timeframe, connected, setScriptModalOpen } = useWorkspaceStore(useShallow((s) => ({
-    symbol: s.symbol, timeframe: s.timeframe, connected: s.bridge.connected, setScriptModalOpen: s.setScriptModalOpen,
-  })));
-  const { scripts, selectScript, setScriptEnabled } = useScriptStore(useShallow((s) => ({
-    scripts: s.scripts, selectScript: s.selectScript, setScriptEnabled: s.setScriptEnabled,
-  })));
+  const { symbol, timeframe, bridgeConnected, setScriptModalOpen } = useWorkspaceStore(useShallow((s) => ({ symbol: s.symbol, timeframe: s.timeframe, bridgeConnected: s.bridge.connected, setScriptModalOpen: s.setScriptModalOpen })));
+  const { config: dataConfig, keyStatuses: dataKeys, switchVersion } = useDataSourceStore(useShallow((s) => ({ config: s.config, keyStatuses: s.keyStatuses, switchVersion: s.switchVersion })));
+  const connected = dataConfig.activeSource === 'mt5' ? bridgeConnected : isApiDataSourceReady(dataConfig, dataKeys);
+  const { scripts, selectScript, setScriptEnabled } = useScriptStore(useShallow((s) => ({ scripts: s.scripts, selectScript: s.selectScript, setScriptEnabled: s.setScriptEnabled })));
   const {
     config, dataSource, csvDataset, selectedScriptId, report, running,
     loadingHistory, historyProgress, historyNotice, warehouseKey, warehouseStats, warehouseBars,
@@ -41,7 +40,10 @@ export function StrategyTesterView() {
     loadingHistory: s.loadingHistory, historyProgress: s.historyProgress, historyNotice: s.historyNotice,
     warehouseKey: s.warehouseKey, warehouseStats: s.warehouseStats, warehouseBars: s.warehouseBars,
   })));
-  const stressPassPct = useBacktestStressStore((s) => s.activeResult?.passRatePct ?? null);
+  const currentStressKey = computeStressReportKey(report);
+  const stressPassPct = useBacktestStressStore((s) =>
+    currentStressKey && s.evaluatedReportKey === currentStressKey ? (s.activeResult?.passRatePct ?? null) : null,
+  );
   const { loopRunning, loopAiActive, loopWinnerCount, focusLoopTabSeq, focusOverviewTabSeq } = useBacktestLoopStore(useShallow((s) => ({
     loopRunning: s.phase === 'running',
     loopAiActive: s.config.mode === 'ai_discovery' && (s.phase === 'running' || s.attempts.length > 0),
@@ -70,32 +72,33 @@ export function StrategyTesterView() {
 
   const spec = getSymbolSpec(symbol);
   const liveBars = getMarketDataset(symbol, timeframe).bars;
-  const whMatch = warehouseKey === `${symbol}:${timeframe}`;
+  const whMatch = warehouseKey === backtestSeriesKey(dataConfig.activeSource, symbol, timeframe);
   const isCsv = dataSource === 'csv' && csvDataset !== null;
   const activeBars = isCsv ? csvDataset.bars : (whMatch && warehouseBars.length > liveBars.length ? warehouseBars : liveBars);
   const loadedBars = activeBars.length;
   const warehouseCount = whMatch ? (warehouseStats?.barCount ?? warehouseBars.length) : 0;
 
+  const dateCoverage = useMemo(() => computeDateCoverage(activeBars, config.fromDate, config.toDate), [activeBars, config.fromDate, config.toDate]);
+  const effectiveBars = dateCoverage.dateRangeActive ? dateCoverage.matchedBars : resolveEffectiveBarCount(loadedBars, config.maxBars);
+
   const hasReport = report !== null;
-  const codeSig = `${activeScript?.id ?? ''}|${activeScript?.code ?? ''}|${JSON.stringify(activeScript?.inputOverrides ?? {})}|${dataSource}|${csvDataset?.name ?? ''}`;
+  const codeSig = `${activeScript?.id ?? ''}|${activeScript?.code ?? ''}|${JSON.stringify(activeScript?.inputOverrides ?? {})}|${dataSource}|${dataConfig.activeSource}|${csvDataset?.name ?? ''}`;
   const isStale = Boolean(hasReport && activeScript && (
     report.scriptId !== activeScript.id || report.symbol !== symbol || report.timeframe !== timeframe
     || JSON.stringify(report.config) !== JSON.stringify(config)
+    || Math.abs(report.totalBars - effectiveBars) >= 5
     || (lastRanCodeSig !== null && lastRanCodeSig !== codeSig)
   ));
 
   useEffect(() => {
     void hydrateWarehouse(symbol, timeframe);
     return subscribeMarketDataset(symbol, timeframe, () => setDatasetVersion((v) => v + 1));
-  }, [symbol, timeframe, hydrateWarehouse]);
+  }, [symbol, timeframe, dataConfig.activeSource, switchVersion, hydrateWarehouse]);
   useEffect(() => () => { if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current); if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current); }, []);
   useEffect(() => { setLastRanCodeSig(report ? codeSig : null); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [report]);
   useEffect(() => { if (focusLoopTabSeq > 0) setSubTab('loop'); }, [focusLoopTabSeq]);
   useEffect(() => { if (focusOverviewTabSeq > 0) setSubTab('overview'); }, [focusOverviewTabSeq]);
   useEffect(() => { if (subTab === 'stress' && report && !report.error) void useBacktestStressStore.getState().evaluateReport(report); }, [subTab, report]);
-
-  const dateCoverage = useMemo(() => computeDateCoverage(activeBars, config.fromDate, config.toDate), [activeBars, config.fromDate, config.toDate]);
-  const effectiveBars = dateCoverage.dateRangeActive ? dateCoverage.matchedBars : resolveEffectiveBarCount(loadedBars, config.maxBars);
 
   const handleSelectBarWindow = (target: number | null) => {
     if (target === null) { updateConfig({ maxBars: null }); return; }
@@ -132,20 +135,14 @@ export function StrategyTesterView() {
 
   const handleSelectScript = (nextId: string) => {
     const prevId = activeScript?.id;
-    const prevWasOnChart = Boolean(activeScript?.enabled);
     setSelectedScriptId(nextId);
-    if (hasReport && prevId && prevId !== nextId && prevWasOnChart) {
-      setScriptEnabled(prevId, false);
-      setScriptEnabled(nextId, true);
-    }
+    if (hasReport && prevId && prevId !== nextId && activeScript?.enabled) { setScriptEnabled(prevId, false); setScriptEnabled(nextId, true); }
   };
 
   const handleCloseBacktest = () => {
     if (activeScript?.enabled) setScriptEnabled(activeScript.id, false);
     if (report?.scriptId && report.scriptId !== activeScript?.id) setScriptEnabled(report.scriptId, false);
-    clearReport();
-    setSkeletonHold(false);
-    setJustRanMs(null);
+    clearReport(); setSkeletonHold(false); setJustRanMs(null);
     if (subTab === 'analysis' || subTab === 'trades' || subTab === 'stress') setSubTab('overview');
   };
 

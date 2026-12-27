@@ -8,9 +8,10 @@ import { DEFAULT_LOOP_CONFIG, DEFAULT_LOOP_CRITERIA } from '@/lib/backtest/backt
 import { sliceBarsForBacktestConfig } from '@/lib/backtest/backtest-metrics';
 import { DEFAULT_PROP_FIRM_PRESETS } from '@/lib/backtest/backtest-stress-fallback';
 import { clearLiveThought, pushLiveThoughtChunk } from '@/lib/chat/chat-thought-preview';
-import { useBacktestStore } from './backtest-state';
+import { backtestSeriesKey, useBacktestStore } from './backtest-state';
 import { CUSTOM_RULE_ID, useBacktestStressStore } from './backtest-stress-state';
 import { useChatStore } from './chat-state';
+import { useDataSourceStore } from './data-source-state';
 import { useWorkspaceStore } from './workspace-state';
 import type { LoopAttemptRecord, LoopConfig, LoopCriterionRule, LoopPhase, LoopStopReason } from '@/lib/backtest/backtest-loop.types';
 import type { PropFirmRule } from '@/lib/backtest/backtest-stress.types';
@@ -201,7 +202,7 @@ export const useBacktestLoopStore = create<BacktestLoopStore>((set, get) => {
 
       const bt = useBacktestStore.getState();
       const liveBars = getMarketDataset(symbol, timeframe).bars;
-      const whMatch = bt.warehouseKey === `${symbol}:${timeframe}`;
+      const whMatch = bt.warehouseKey === backtestSeriesKey(useDataSourceStore.getState().config.activeSource, symbol, timeframe);
       const rawBars = bt.dataSource === 'csv' && bt.csvDataset
         ? bt.csvDataset.bars
         : whMatch && bt.warehouseBars.length > liveBars.length ? bt.warehouseBars : liveBars;

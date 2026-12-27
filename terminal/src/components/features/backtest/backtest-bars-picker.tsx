@@ -82,9 +82,10 @@ export function BacktestBarsPicker(props: BacktestBarsPickerProps) {
     setOpen(false);
   };
 
+  const compactCount = (n: number) => (n >= 10_000 ? `${(n / 1_000).toFixed(n % 1_000 === 0 ? 0 : 1)}k` : fmtBarsCompact(n));
   const countText = historyProgress
     ?? (dateRangeActive ? `${matchedBars.toLocaleString()} in dates`
-      : isSliced ? `${effectiveBars.toLocaleString()} / ${fmtBarsCompact(loadedBars)}` : `${effectiveBars.toLocaleString()} bars`);
+      : isSliced ? `${compactCount(effectiveBars)} / ${compactCount(loadedBars)}` : `${compactCount(effectiveBars)} bars`);
 
   return (
     <>
@@ -102,10 +103,10 @@ export function BacktestBarsPicker(props: BacktestBarsPickerProps) {
           )}
         >
           {dateRangeActive && <CalendarRange className={cn('h-2.5 w-2.5 shrink-0', needsEarlierHistory ? 'text-amber-300' : 'text-ink-secondary')} />}
-          <span className={cn('hidden lg:inline', isCsv ? 'max-w-[92px] truncate text-amber-300' : 'text-ink-secondary')}>
+          <span className={cn('hidden 2xl:inline', isCsv ? 'max-w-[92px] truncate text-amber-300' : 'text-ink-secondary')}>
             {isCsv ? csvName : `${symbol} ${timeframe}`}
           </span>
-          <span className="hidden lg:inline">·</span>
+          <span className="hidden 2xl:inline">·</span>
           <span className={cn((isSliced || dateRangeActive) && !isCsv && 'text-ink')}>{countText}</span>
           <ChevronDown className={cn('h-2.5 w-2.5 shrink-0 opacity-70 transition-transform', open && 'rotate-180')} />
         </button>
@@ -115,7 +116,7 @@ export function BacktestBarsPicker(props: BacktestBarsPickerProps) {
             type="button"
             disabled={loadingHistory}
             onClick={onFetchToFromDate}
-            title="Fetch earlier MT5 candles to cover your From Date (plus warmup)"
+            title="Fetch earlier candles to cover your From Date (plus warmup)"
             className="inline-flex h-full items-center gap-1 border-l border-amber-500/35 bg-amber-500/12 px-2 font-sans text-[9.5px] font-medium text-amber-200 transition-colors hover:bg-amber-500/20 disabled:opacity-45 cursor-pointer whitespace-nowrap"
           >
             {loadingHistory ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Database className="h-2.5 w-2.5" />}
@@ -127,7 +128,7 @@ export function BacktestBarsPicker(props: BacktestBarsPickerProps) {
           type="button"
           disabled={!canDeduct}
           onClick={() => onSelectBarWindow(nextDown)}
-          title={dateRangeActive ? 'Date Range is active — clear dates to slice by bar count' : canDeduct ? `Reduce sample to ${nextDown.toLocaleString()} bars` : `Minimum ${MIN_BACKTEST_BARS} bars`}
+          title={dateRangeActive ? 'Date Range is active; clear dates to slice by bar count' : canDeduct ? `Reduce sample to ${nextDown.toLocaleString()} bars` : `Minimum ${MIN_BACKTEST_BARS} bars`}
           className="flex h-full w-[22px] items-center justify-center border-l border-line-muted text-ink-secondary transition-colors hover:bg-elevated hover:text-ink disabled:opacity-35 cursor-pointer"
         >
           <Minus className="h-2.5 w-2.5" />
@@ -147,7 +148,7 @@ export function BacktestBarsPicker(props: BacktestBarsPickerProps) {
           <button
             type="button"
             onClick={onClearCsv}
-            title="Clear CSV and switch back to MT5 bars"
+            title="Clear CSV and switch back to live feed bars"
             className="flex h-full w-[22px] items-center justify-center border-l border-line-muted text-amber-300 transition-colors hover:bg-amber-500/20 cursor-pointer"
           >
             <X className="h-2.5 w-2.5" />

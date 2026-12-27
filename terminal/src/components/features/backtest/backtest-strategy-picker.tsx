@@ -68,7 +68,7 @@ export function BacktestStrategyPicker({
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          'inline-flex h-[24px] max-w-[235px] items-center gap-1.5 rounded-[5px] border px-2 text-[11px] font-medium transition-colors cursor-pointer',
+          'inline-flex h-[24px] max-w-[175px] 2xl:max-w-[230px] shrink-0 items-center gap-1.5 rounded-[5px] border px-2 text-[11px] font-medium transition-colors cursor-pointer',
           open
             ? 'border-line-focus bg-elevated text-ink'
             : 'border-line bg-elevated/80 text-ink hover:border-line-focus hover:bg-elevated',

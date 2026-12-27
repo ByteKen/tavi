@@ -72,7 +72,7 @@ export function runStrategyBacktest(params: RunStrategyBacktestParams): Backtest
       scriptId, scriptName, symbol, timeframe, dataSourceLabel,
       totalBars: bars.length, evaluatedBars: 0, fromTime: 0, toTime: 0,
       config, metrics: emptyMetrics, trades: [], equityCurve: [], openPosition: null,
-      durationMs: 0, error: 'Load MT5 history or import a CSV file with at least 2 bars to backtest.',
+      durationMs: 0, error: 'Load chart history or import a CSV file with at least 2 bars to backtest.',
     };
   }
 

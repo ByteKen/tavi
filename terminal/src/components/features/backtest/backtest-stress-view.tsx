@@ -1,8 +1,17 @@
+import { useEffect } from 'react';
 import { ShieldAlert, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { CUSTOM_RULE_ID, useBacktestStressStore } from '@/stores/backtest-stress-state';
+import {
+  computeStressReportKey,
+  CUSTOM_RULE_ID,
+  useBacktestStressStore,
+} from '@/stores/backtest-stress-state';
 import { BacktestStressCustomForm } from './backtest-stress-custom-form';
 import { BacktestStressDetail, stressToneClass } from './backtest-stress-detail';
+import {
+  BacktestStressDetailSkeleton,
+  BacktestStressMatcherSkeleton,
+} from './backtest-stress-skeleton';
 import { fmtSignedCompactUsd } from './backtest-view-utils';
 import type { PropFirmMatchItem } from '@/lib/backtest/backtest-stress.types';
 import type { BacktestReport } from '@/lib/backtest/backtest.types';
@@ -15,11 +24,21 @@ export function BacktestStressView({ report }: BacktestStressViewProps) {
   const selectedRuleId = useBacktestStressStore((s) => s.selectedRuleId);
   const customRule = useBacktestStressStore((s) => s.customRule);
   const simulations = useBacktestStressStore((s) => s.simulations);
+  const evaluatedReportKey = useBacktestStressStore((s) => s.evaluatedReportKey);
   const matchSummary = useBacktestStressStore((s) => s.matchSummary);
   const activeResult = useBacktestStressStore((s) => s.activeResult);
+  const loadingMatch = useBacktestStressStore((s) => s.loadingMatch);
   const loadingStress = useBacktestStressStore((s) => s.loadingStress);
   const error = useBacktestStressStore((s) => s.error);
-  const { selectRule, updateCustomRule, setSimulations, rerollSeed } = useBacktestStressStore.getState();
+  const { evaluateReport, selectRule, updateCustomRule, setSimulations, rerollSeed } = useBacktestStressStore.getState();
+
+  const currentKey = computeStressReportKey(report);
+  useEffect(() => {
+    if (!currentKey || error) return;
+    const stale = evaluatedReportKey !== currentKey;
+    const missing = (!activeResult && !loadingStress) || (!matchSummary && !loadingMatch);
+    if (stale || missing) void evaluateReport(report);
+  }, [currentKey, evaluatedReportKey, activeResult, matchSummary, loadingStress, loadingMatch, error, report, evaluateReport]);
 
   if (error) {
     return (
@@ -52,14 +71,18 @@ export function BacktestStressView({ report }: BacktestStressViewProps) {
         </div>
 
         <div className="flex flex-col gap-1.5">
-          {(matchSummary?.matches ?? []).map((item) => (
-            <FirmMatchRow
-              key={item.rule.id}
-              item={item}
-              active={selectedRuleId === item.rule.id}
-              onSelect={() => void selectRule(item.rule.id, report)}
-            />
-          ))}
+          {matchSummary ? (
+            matchSummary.matches.map((item) => (
+              <FirmMatchRow
+                key={item.rule.id}
+                item={item}
+                active={selectedRuleId === item.rule.id}
+                onSelect={() => void selectRule(item.rule.id, report)}
+              />
+            ))
+          ) : loadingMatch ? (
+            <BacktestStressMatcherSkeleton />
+          ) : null}
 
           <button
             type="button"
@@ -93,7 +116,7 @@ export function BacktestStressView({ report }: BacktestStressViewProps) {
           />
         )}
 
-        {activeResult ? (
+        {activeResult && evaluatedReportKey === currentKey ? (
           <BacktestStressDetail
             result={activeResult}
             simulations={simulations}
@@ -102,16 +125,11 @@ export function BacktestStressView({ report }: BacktestStressViewProps) {
             onReroll={() => void rerollSeed(report)}
           />
         ) : (
-          <div className="flex min-h-[220px] flex-1 animate-pulse flex-col gap-2 rounded-[6px] border border-line bg-surface p-3">
-            <div className="h-7 w-48 rounded bg-elevated" />
-            <div className="h-[136px] rounded bg-elevated" />
-            <div className="grid grid-cols-4 gap-2">
-              <div className="h-12 rounded bg-elevated" />
-              <div className="h-12 rounded bg-elevated" />
-              <div className="h-12 rounded bg-elevated" />
-              <div className="h-12 rounded bg-elevated" />
-            </div>
-          </div>
+          <BacktestStressDetailSkeleton
+            simulations={simulations}
+            loading={loadingStress || evaluatedReportKey !== currentKey}
+            onRetry={() => void evaluateReport(report, true)}
+          />
         )}
       </div>
     </div>

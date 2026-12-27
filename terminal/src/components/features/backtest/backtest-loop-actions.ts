@@ -1,7 +1,8 @@
 import { getMarketDataset } from '@/hooks/use-market-stream';
 import { sliceBarsForBacktestConfig } from '@/lib/backtest/backtest-metrics';
 import { useBacktestLoopStore } from '@/stores/backtest-loop-state';
-import { useBacktestStore } from '@/stores/backtest-state';
+import { backtestSeriesKey, useBacktestStore } from '@/stores/backtest-state';
+import { useDataSourceStore } from '@/stores/data-source-state';
 import { useScriptStore } from '@/stores/script-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import type { LoopAttemptRecord } from '@/lib/backtest/backtest-loop.types';
@@ -11,7 +12,7 @@ function resolveRawBacktestBars(symbol: SymbolCode, timeframe: Timeframe): reado
   const bt = useBacktestStore.getState();
   const liveBars = getMarketDataset(symbol, timeframe).bars;
   if (bt.dataSource === 'csv' && bt.csvDataset) return bt.csvDataset.bars;
-  const whMatch = bt.warehouseKey === `${symbol}:${timeframe}`;
+  const whMatch = bt.warehouseKey === backtestSeriesKey(useDataSourceStore.getState().config.activeSource, symbol, timeframe);
   return whMatch && bt.warehouseBars.length > liveBars.length ? bt.warehouseBars : liveBars;
 }
 
