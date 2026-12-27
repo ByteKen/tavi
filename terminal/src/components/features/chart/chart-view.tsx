@@ -20,6 +20,7 @@ import { ReplayCutOverlay } from '@/components/features/replay/replay-cut-overla
 import { ChartContextMenu } from './chart-context-menu';
 import { ChartNewsMarkers } from './chart-news-markers';
 import { ChartOhlcHeader } from './chart-ohlc-header';
+import { ChartScriptTablesOverlay } from './chart-script-tables-overlay';
 import { ChartSubpaneOverlays } from './chart-subpane-overlays';
 import { DrawingToolbarView } from './drawing-toolbar-view';
 import { FibSettingsModal } from './fib-settings/fib-settings-modal';
@@ -55,7 +56,6 @@ export function ChartView() {
   const showVolume = useWorkspaceStore((s) => s.showVolume);
   const activeTool = useWorkspaceStore((s) => s.activeTool);
   const drawingsVisible = useWorkspaceStore((s) => s.drawingsVisible);
-  const ghostSetupVisible = useWorkspaceStore((s) => s.ghostSetupVisible);
   const chartPanMode = useWorkspaceStore((s) => s.chartPanMode);
   const resetChartViewSeq = useWorkspaceStore((s) => s.resetChartViewSeq);
   const bridge = useWorkspaceStore((s) => s.bridge);
@@ -69,7 +69,6 @@ export function ChartView() {
   const draftSl = usePositionBarStore((s) => s.draftSl);
   const draftTp = usePositionBarStore((s) => s.draftTp);
   useBrokerSymbolsStore((s) => s.version);
-  const proposedGhost = useAgentStore((s) => s.proposedGhost);
   const planReveal = useAgentStore((s) => s.planReveal);
   const appearance = useChartAppearanceStore((s) => s.appearance);
   const stayInDrawingMode = useDrawingPrefsStore((s) => s.stayInDrawingMode);
@@ -114,21 +113,23 @@ export function ChartView() {
 
   useEffect(() => {
     if (!chart) return;
-    const unregister = registerChartSnapshotter(() => renderChartPng(chart, symbol, timeframe));
+    const unregister = registerChartSnapshotter((opts) => renderChartPng(chart, symbol, timeframe, { series: candleSeries, ...opts }));
+    const warmTimer = hasBars ? window.setTimeout(() => { renderChartPng(chart, symbol, timeframe, { series: candleSeries, allowReframe: false, allowFallback: false }); }, 750) : null;
     return () => {
+      if (warmTimer !== null) window.clearTimeout(warmTimer);
       if (hasBars) {
-        const snap = renderChartPng(chart, symbol, timeframe);
+        const snap = renderChartPng(chart, symbol, timeframe, { series: candleSeries, allowReframe: false, allowFallback: false });
         if (snap) void agentClient.submitSnapshot(snap).then((m) => { if (m) useAgentStore.getState().setLatestSnapshot(m); });
       }
       unregister();
     };
-  }, [chart, symbol, timeframe, hasBars]);
+  }, [chart, candleSeries, symbol, timeframe, hasBars]);
 
   useChartAppearanceSync(chart, candleSeries, timeframe);
   usePriceAxisUx({ containerRef, chart, series: candleSeries, primitive, symbol, timeframe, pipSize: spec.pipSize, precision: spec.precision });
   const { glideToLogicalRange } = useChartPhysics({ containerRef, chart, series: candleSeries, primitive, symbol, timeframe, hasBars });
   useChartViewportSync({ containerRef, chart, series: candleSeries, primitive, symbol, timeframe, hasBars, panMode: chartPanMode, resetSeq: resetChartViewSeq, glideToLogicalRange });
-  useChartPriceLines({ series: candleSeries, symbol, positions: activePositions, showGhostSetup: ghostSetupVisible, proposedGhost });
+  useChartPriceLines({ chart, series: candleSeries, symbol, timeframe, positions: activePositions });
   useChartSessionOverlay(candleSeries, symbol, timeframe, spec.precision);
   useChartScripts({ chart, candleSeries, symbol, timeframe, precision: spec.precision, showVolume });
 
@@ -186,6 +187,7 @@ export function ChartView() {
       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-1.5">
         <ChartOhlcHeader hoveredRef={hoveredRef} onHoverBinder={(fn) => { hoverCallbackRef.current = fn; }} />
       </div>
+      <ChartScriptTablesOverlay />
       <ChartSubpaneOverlays wrapperRef={wrapperRef} containerRef={containerRef} chart={chart} />
 
       <QuickDrawBarView boundsRef={wrapperRef} />
