@@ -1,27 +1,13 @@
+import { collectDrawingAxisTags } from '@/lib/drawings/drawing-axis-tags-utils';
+import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
 import { projectDrawing, timeToX } from './chart-coord-utils';
-import {
-  renderBuildCursor,
-  renderBuildRipples,
-  resolveActiveBuildCursor,
-  stepSmoothCursor,
-} from './drawing-build-cursor';
+import { renderBuildCursor, renderBuildRipples, resolveActiveBuildCursor, stepSmoothCursor } from './drawing-build-cursor';
 import { renderDrawingItem, renderSnapIndicator } from './drawing-render-helpers';
-import {
-  applyProceduralBuild,
-  hasActiveReveal,
-  resolveDrawingRevealProgress,
-} from './drawing-reveal-utils';
+import { applyProceduralBuild, hasActiveReveal, resolveDrawingRevealProgress } from './drawing-reveal-utils';
 import { hitTestPositionBadges, renderPositionLineBadges } from './position-line-badges-renderer';
 import { renderPositionZonesBg } from './position-rr-renderer';
 import { priceBadgeEquals, renderPriceAxisBadge } from './price-axis-badge-renderer';
-import type {
-  IPrimitivePaneRenderer,
-  IPrimitivePaneView,
-  ISeriesApi,
-  ISeriesPrimitive,
-  SeriesAttachedParameter,
-  Time,
-} from 'lightweight-charts';
+import type { IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, SeriesAttachedParameter, Time } from 'lightweight-charts';
 import type { DrawingItem, GhostOrderLine, ScreenPoint } from '@/lib/drawings/drawing.types';
 import type { PositionBadgeInput } from '@/lib/drawings/position-line-badge-utils';
 import type { Bar, SymbolSpec } from '@/lib/market/market.types';
@@ -73,9 +59,13 @@ export class TaviDrawingsPrimitive implements ISeriesPrimitive<Time> {
     });
     const bgRenderer = mkRenderer((c, w, h, p) => this.drawZonesBehindCandles(c, w, h, p));
     const topRenderer = mkRenderer((c, w, h, p) => this.drawAll(c, w, h, p));
-    const axisRenderer = mkRenderer((c, w, h, p) =>
-      renderPriceAxisBadge(c, w, h, p.series as ISeriesApi<'Candlestick'>, this.priceBadge, this.crosshairY, this.state.spec.precision),
-    );
+    const axisRenderer = mkRenderer((c, w, h, p) => {
+      const app = useChartAppearanceStore.getState().appearance;
+      renderPriceAxisBadge(
+        c, w, h, p.series as ISeriesApi<'Candlestick'>, this.priceBadge, this.crosshairY, this.state.spec.precision,
+        app.showDrawingAxisTags ? collectDrawingAxisTags({ ...this.state, chartBgHex: app.bgTop }) : [],
+      );
+    });
     this.paneViewList = [
       { zOrder: () => 'bottom', renderer: () => bgRenderer },
       { zOrder: () => 'top', renderer: () => topRenderer },

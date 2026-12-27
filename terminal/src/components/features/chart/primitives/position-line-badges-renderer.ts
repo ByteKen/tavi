@@ -32,6 +32,7 @@ interface DrawnCapsuleSpec {
   priority: number;
   height: number;
   bg: string;
+  leadTint: string;
   border: string;
   alpha: number;
   segments: PillSegment[];
@@ -39,11 +40,11 @@ interface DrawnCapsuleSpec {
 
 const FONT_REGULAR = '500 10.5px "JetBrains Mono", monospace';
 const FONT_BOLD = '600 10.5px "JetBrains Mono", monospace';
-const ENTRY_H = 22;
-const PROT_H = 20;
-const RIGHT_MARGIN = 8;
-const RADIUS = 5;
-const PAD_X = 8;
+const ENTRY_H = 24;
+const PROT_H = 21;
+const RIGHT_MARGIN = 10;
+const RADIUS = 6;
+const PAD_X = 9;
 const DIVIDER_PAD = 7;
 
 function resolveMarkPrice(item: PositionBadgeInput, bars: readonly Bar[]): number {
@@ -52,84 +53,68 @@ function resolveMarkPrice(item: PositionBadgeInput, bars: readonly Bar[]): numbe
   return bars[bars.length - 1]?.close ?? item.entry;
 }
 
-function measureSegmentsWidth(ctx: CanvasRenderingContext2D, segments: readonly PillSegment[]): number {
-  let w = PAD_X * 2;
+function measureCapsuleLayout(ctx: CanvasRenderingContext2D, segments: readonly PillSegment[]) {
+  let w = PAD_X * 2, leadW = 0;
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
     ctx.font = seg.bold ? FONT_BOLD : FONT_REGULAR;
     w += ctx.measureText(seg.text).width;
+    if (leadW === 0 && seg.dividerAfter) leadW = w - PAD_X + DIVIDER_PAD;
     if (i < segments.length - 1) w += seg.dividerAfter ? DIVIDER_PAD * 2 + 1 : (seg.gapAfter ?? 5);
   }
-  return Math.ceil(w);
+  return { w: Math.ceil(w), leadW: Math.round(leadW) };
 }
 
 function drawCapsule(
-  ctx: CanvasRenderingContext2D,
-  spec: DrawnCapsuleSpec,
-  centerY: number,
-  shifted: boolean,
-  canvasWidth: number,
+  ctx: CanvasRenderingContext2D, spec: DrawnCapsuleSpec, centerY: number, shifted: boolean, canvasWidth: number,
 ): PositionBadgeHitBox {
-  const w = measureSegmentsWidth(ctx, spec.segments);
+  const { w, leadW } = measureCapsuleLayout(ctx, spec.segments);
   const x = Math.max(6, Math.round(canvasWidth - w - RIGHT_MARGIN));
   const top = Math.round(centerY - spec.height / 2);
 
   ctx.save();
   ctx.globalAlpha = spec.alpha;
-
   if (shifted) {
-    ctx.strokeStyle = spec.border;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([2, 2]);
-    ctx.beginPath();
-    ctx.moveTo(x - 10, Math.round(spec.rawY) + 0.5);
-    ctx.lineTo(x, Math.round(centerY) + 0.5);
-    ctx.stroke();
+    ctx.strokeStyle = spec.border; ctx.lineWidth = 1; ctx.setLineDash([2, 2]);
+    ctx.beginPath(); ctx.moveTo(x - 10, Math.round(spec.rawY) + 0.5); ctx.lineTo(x, Math.round(centerY) + 0.5); ctx.stroke();
     ctx.setLineDash([]);
   }
 
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.48)';
-  ctx.shadowBlur = 10;
-  ctx.shadowOffsetY = 2;
-  ctx.fillStyle = spec.bg;
-  ctx.beginPath();
-  ctx.roundRect(x, top, w, spec.height, RADIUS);
-  ctx.fill();
-
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.58)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 3;
+  ctx.fillStyle = spec.bg; ctx.beginPath(); ctx.roundRect(x, top, w, spec.height, RADIUS); ctx.fill();
   ctx.shadowColor = 'transparent';
-  ctx.strokeStyle = spec.border;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(x + 0.5, top + 0.5, w - 1, spec.height - 1, RADIUS);
-  ctx.stroke();
+
+  if (leadW > 0 && spec.leadTint) {
+    ctx.fillStyle = spec.leadTint;
+    ctx.beginPath();
+    ctx.roundRect(x + 1, top + 1, Math.min(w - 2, leadW), spec.height - 2, [RADIUS - 1, 0, 0, RADIUS - 1]);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x + RADIUS, top + 1.5); ctx.lineTo(x + w - RADIUS, top + 1.5); ctx.stroke();
+
+  ctx.strokeStyle = spec.border; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.roundRect(x + 0.5, top + 0.5, w - 1, spec.height - 1, RADIUS); ctx.stroke();
 
   let cursorX = x + PAD_X;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   const textY = top + spec.height / 2 + 0.5;
-
   for (let i = 0; i < spec.segments.length; i++) {
     const seg = spec.segments[i];
-    ctx.font = seg.bold ? FONT_BOLD : FONT_REGULAR;
-    ctx.fillStyle = seg.color;
+    ctx.font = seg.bold ? FONT_BOLD : FONT_REGULAR; ctx.fillStyle = seg.color;
     ctx.fillText(seg.text, cursorX, textY);
     cursorX += ctx.measureText(seg.text).width;
     if (i < spec.segments.length - 1) {
       if (seg.dividerAfter) {
         const divX = Math.round(cursorX + DIVIDER_PAD) + 0.5;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(divX, top + 5);
-        ctx.lineTo(divX, top + spec.height - 5);
-        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(divX, top + 5); ctx.lineTo(divX, top + spec.height - 5); ctx.stroke();
         cursorX += DIVIDER_PAD * 2 + 1;
       } else {
         cursorX += seg.gapAfter ?? 5;
       }
     }
   }
-
   ctx.restore();
   return { positionId: spec.positionId, kind: spec.kind, x, y: top, w, h: spec.height };
 }
@@ -153,11 +138,12 @@ function buildProtectionCapsule(
     priority: staged ? 3 : item.selected ? 2 : 0,
     height: PROT_H,
     bg: isTp
-      ? (staged ? 'rgba(12, 46, 39, 0.96)' : 'rgba(15, 31, 28, 0.93)')
-      : (staged ? 'rgba(60, 17, 23, 0.96)' : 'rgba(35, 17, 20, 0.93)'),
+      ? (staged ? 'rgba(11, 46, 39, 0.97)' : 'rgba(15, 27, 25, 0.95)')
+      : (staged ? 'rgba(60, 17, 23, 0.97)' : 'rgba(31, 16, 19, 0.95)'),
+    leadTint: isTp ? 'rgba(8, 153, 129, 0.16)' : 'rgba(242, 54, 69, 0.16)',
     border: isTp
-      ? (staged ? '#089981' : item.selected ? 'rgba(8, 153, 129, 0.62)' : 'rgba(8, 153, 129, 0.36)')
-      : (staged ? '#f23645' : item.selected ? 'rgba(242, 54, 69, 0.62)' : 'rgba(242, 54, 69, 0.36)'),
+      ? (staged ? '#089981' : item.selected ? 'rgba(8, 153, 129, 0.68)' : 'rgba(8, 153, 129, 0.44)')
+      : (staged ? '#f23645' : item.selected ? 'rgba(242, 54, 69, 0.68)' : 'rgba(242, 54, 69, 0.44)'),
     alpha: item.selected || item.hovered || totalPositions <= 1 ? 1 : 0.85,
     segments: [
       { text: tag, color: isTp ? '#4ad9bf' : '#ff7b86', bold: true, dividerAfter: true },
@@ -193,8 +179,9 @@ export function renderPositionLineBadges(
       capsules.push({
         key: `${item.id}:entry`, positionId: item.id, kind: 'entry', rawY: entryY,
         priority: item.selected ? 3 : item.hovered ? 2 : 1, height: ENTRY_H,
-        bg: focus ? 'rgba(34, 34, 40, 0.96)' : 'rgba(24, 24, 28, 0.94)',
-        border: item.selected ? 'rgba(255, 255, 255, 0.42)' : item.hovered ? 'rgba(255, 255, 255, 0.26)' : 'rgba(255, 255, 255, 0.13)',
+        bg: focus ? 'rgba(30, 30, 36, 0.97)' : 'rgba(21, 21, 25, 0.95)',
+        leadTint: isLong ? 'rgba(8, 153, 129, 0.14)' : 'rgba(242, 54, 69, 0.14)',
+        border: item.selected ? 'rgba(255, 255, 255, 0.42)' : item.hovered ? 'rgba(255, 255, 255, 0.26)' : 'rgba(255, 255, 255, 0.15)',
         alpha: anySelected && !focus ? 0.62 : 1,
         segments: [
           { text: m.sideLabel, color: isLong ? '#4ad9bf' : '#ff7b86', bold: true, gapAfter: 5 },

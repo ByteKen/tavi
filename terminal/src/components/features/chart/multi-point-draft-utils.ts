@@ -1,14 +1,18 @@
+import { snapPriceToOhlc } from '@/lib/drawings/drawing-geometry-utils';
 import { captureBarsPattern } from '@/lib/drawings/forecast-volume-utils';
+import { applyLineAxisSnap, supportsAxisSnap } from '@/lib/drawings/line-axis-snap-utils';
 import { fixedClickPointCount, isMultiPointTool, isPolyClickTool } from '@/lib/drawings/shape-geometry-utils';
 import { isFreehandTool } from './drawing-drag-utils';
+import { nearestBarAtX, pointToScreen, screenToPoint } from './primitives/chart-coord-utils';
 import type { ChartPoint, DrawingItem, DrawingKind, ScreenPoint } from '@/lib/drawings/drawing.types';
 import type { Bar } from '@/lib/market/market.types';
+import type { CoordContext } from './primitives/chart-coord-utils';
 
 const CLOSE_SNAP_PX = 12;
 
 export function armedToolHint(tool: DrawingKind, stayInDrawingMode: boolean): string {
-  if (tool === 'polyline') return 'Click vertices · Click start to close · Shift magnet · Esc / Double-click save';
-  if (tool === 'path') return 'Click vertices · Shift magnet · Esc / Double-click save';
+  if (tool === 'polyline') return 'Click vertices · Click start to close · Shift straight H/V · Esc / Double-click save';
+  if (tool === 'path') return 'Click vertices · Shift straight H/V · Esc / Double-click save';
   if (tool === 'bars-pattern') return 'Drag or click range to clone bars · Shift magnet · Esc exit';
   if (tool === 'anchored-vwap' || tool === 'anchored-vp') return 'Click a candle to anchor · Drag anchor to move · Esc exit';
   if (tool === 'frvp') return 'Drag or click range for volume profile · Esc exit';
@@ -24,7 +28,8 @@ export function armedToolHint(tool: DrawingKind, stayInDrawingMode: boolean): st
       : stayInDrawingMode && tool !== 'measure'
         ? 'Stay in drawing mode'
         : 'Single-shot';
-  return `${mode} · Shift magnet · Right-click / Esc exit`;
+  const shiftHint = supportsAxisSnap(tool) ? 'Shift straight H/V' : 'Shift magnet';
+  return `${mode} · ${shiftHint} · Right-click / Esc exit`;
 }
 
 function sameChartPoint(a: ChartPoint, b: ChartPoint): boolean {
@@ -106,4 +111,34 @@ export function finalizeCreatedDrawing(draft: DrawingItem, bars: readonly Bar[],
     return { ...draft, p1: captured.p1, p2: captured.p2, patternBars: captured.patternBars };
   }
   return draft;
+}
+
+/** Resolves pointer `(x, y)` to a chart point with Shift straight-axis snap or OHLC magnet snap. */
+export function resolveSnappedChartPoint(params: {
+  ctx: CoordContext; x: number; y: number; precision: number;
+  shiftKey: boolean; magnetSnap: boolean; disableSnap: boolean; axisAnchor: ChartPoint | null;
+}): { point: ChartPoint; snapHint: { point: ScreenPoint; label: string } | null } | null {
+  const { ctx, x, y, precision, shiftKey, magnetSnap, disableSnap, axisAnchor } = params;
+  const raw = screenToPoint(ctx, x, y);
+  if (!raw) return null;
+  const rounded: ChartPoint = { time: raw.time, price: Number(raw.price.toFixed(precision)) };
+  if (shiftKey && axisAnchor) {
+    const anchorScreen = pointToScreen(ctx, axisAnchor);
+    if (anchorScreen) {
+      const snapped = applyLineAxisSnap({ anchor: axisAnchor, anchorScreen, cursorPoint: rounded, cursorScreen: { x, y } });
+      return { point: snapped.point, snapHint: { point: pointToScreen(ctx, snapped.point) ?? { x, y }, label: snapped.label } };
+    }
+  }
+  if (!disableSnap && magnetSnap !== shiftKey) {
+    const priceToY = (p: number) => { const c = ctx.series.priceToCoordinate(p); return c !== null ? Number(c) : null; };
+    const snap = snapPriceToOhlc(raw.price, y, nearestBarAtX(ctx, x), priceToY);
+    if (snap.snapped && snap.anchorType) {
+      const sp = pointToScreen(ctx, { time: raw.time, price: snap.price });
+      return {
+        point: { time: raw.time, price: Number(snap.price.toFixed(precision)) },
+        snapHint: sp ? { point: sp, label: snap.anchorType } : null,
+      };
+    }
+  }
+  return { point: rounded, snapHint: null };
 }

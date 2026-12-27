@@ -7,6 +7,7 @@ import {
   layoutStackedPills,
   shouldShowProtectionBadges,
 } from '@/lib/drawings/position-line-badge-utils';
+import { resolveAxisLabelVisibility } from '@/lib/drawings/price-axis-label-utils';
 import type { Position } from '@/lib/market/market.types';
 
 const GOLD = getSymbolSpec('GOLD');
@@ -112,5 +113,26 @@ describe('position-line-badge-utils', () => {
     expect(shouldPositionHitPreemptDrawing(null, slDragHit, { drawingId: 'd1', handle: 'body' }, null)).toBe(true);
     expect(shouldPositionHitPreemptDrawing(null, slDragHit, { drawingId: 'd1', handle: 'p2' }, null)).toBe(false);
     expect(shouldPositionHitPreemptDrawing(null, slDragHit, { drawingId: 'd1', handle: 'body' }, 'd1')).toBe(false);
+  });
+
+  it('hides colliding price-axis labels near live price while preserving distant or actively dragged labels', () => {
+    const priceToY = (p: number) => (3660 - p) * 6; // 6px per $1
+    const vis = resolveAxisLabelVisibility(
+      [
+        { id: 'entry', price: 3630.92, priority: 1 },        // ~7px from lastPrice -> collides
+        { id: 'tp', price: 3646.78, priority: 2 },           // ~102px from lastPrice -> visible
+        { id: 'sl', price: 3624.67, priority: 2 },           // ~30px from lastPrice -> visible
+        { id: 'alert-near-tp', price: 3646.0, priority: 0 }, // ~4.7px from tp -> collides with tp
+        { id: 'staged-sl', price: 3629.5, priority: 5, alwaysVisible: true }, // actively dragged -> visible
+      ],
+      3629.74,
+      priceToY,
+      20,
+    );
+    expect(vis.get('entry')).toBe(false);
+    expect(vis.get('tp')).toBe(true);
+    expect(vis.get('sl')).toBe(true);
+    expect(vis.get('alert-near-tp')).toBe(false);
+    expect(vis.get('staged-sl')).toBe(true);
   });
 });

@@ -1,3 +1,4 @@
+import { adaptDrawingColorForBg } from '@/constants/app-themes';
 import {
   clipHorizontalRange,
   clipSegmentToViewport,
@@ -34,6 +35,7 @@ import { renderPositionRrOverlay } from './position-rr-renderer';
 import { renderArrowOrShape } from './shape-renderers';
 import { renderMultilineCallout, renderTextDrawing } from './text-canvas-renderer';
 import { renderForecastOrVolume } from './volume-profile-renderers';
+import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
 import type { ProjectedDrawingCoords } from '@/lib/drawings/drawing-geometry-utils';
 import type { DrawingItem, ScreenPoint } from '@/lib/drawings/drawing.types';
 import type { Bar, SymbolSpec } from '@/lib/market/market.types';
@@ -54,12 +56,14 @@ export interface RenderOptions {
 
 export function renderDrawingItem(
   ctx: CanvasRenderingContext2D,
-  d: DrawingItem,
+  rawDrawing: DrawingItem,
   coords: ProjectedDrawingCoords,
   opts: RenderOptions,
 ): void {
   const { p1, p2, slY, tpY, canvasWidth, canvasHeight = 900 } = coords;
   if (!p1) return;
+  const adaptedColor = adaptDrawingColorForBg(rawDrawing.color, useChartAppearanceStore.getState().appearance.bgTop);
+  const d = adaptedColor === rawDrawing.color ? rawDrawing : { ...rawDrawing, color: adaptedColor };
 
   const showHandles = opts.selected || opts.hovered;
   ctx.save();
