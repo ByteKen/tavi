@@ -1,17 +1,9 @@
-import { getSymbolSpec, normalizeSymbolCode, SYMBOL_LIST, TIMEFRAMES } from '@/constants/symbols';
+import { getSymbolSpec, TIMEFRAMES } from '@/constants/symbols';
 import { brokerInfoToSymbolSpec } from '@/lib/market/broker-symbols';
 import type { BrokerSymbolInfo } from '@/lib/bridge/mt5-mappers';
-import type { SymbolSpec, Timeframe } from '@/lib/market/market.types';
+import type { Timeframe } from '@/lib/market/market.types';
 
-export type PaletteTab =
-  | 'ALL'
-  | 'WATCHLIST'
-  | 'FX'
-  | 'METALS'
-  | 'INDEX'
-  | 'CRYPTO'
-  | 'STOCKS'
-  | 'ACTIONS';
+export type PaletteTab = 'ALL' | 'WATCHLIST' | 'FX' | 'METALS' | 'INDEX' | 'CRYPTO' | 'STOCKS' | 'ACTIONS';
 
 export interface CommandItem {
   id: string;
@@ -19,10 +11,18 @@ export interface CommandItem {
   symbolCode?: string;
   rawInfo?: BrokerSymbolInfo;
   inMarketWatch?: boolean;
+  /** True when the item comes from Watchlist only and is absent from the active live catalog. */
+  watchlistOnly?: boolean;
   label: string;
   sublabel?: string;
   hint: string;
   run: () => void;
+}
+
+export interface EmptyPaletteState {
+  message: string;
+  primaryAction?: { label: string; target: 'data-sources' | 'connect-mt5' };
+  secondaryAction?: { label: string; target: 'data-sources' | 'connect-mt5' };
 }
 
 export const PALETTE_TABS: { id: PaletteTab; label: string }[] = [
@@ -47,6 +47,7 @@ export function categoryToPaletteTab(cat: string): Exclude<PaletteTab, 'ALL' | '
 export function buildActionItems(handlers: {
   openAgent: () => void;
   openSettings: () => void;
+  openDataSources: () => void;
   openConnect: () => void;
   toggleReplay: () => void;
   openBacktest: () => void;
@@ -55,6 +56,7 @@ export function buildActionItems(handlers: {
   selectTimeframe: (tf: Timeframe) => void;
 }): CommandItem[] {
   return [
+    { id: 'act-data-sources', tab: 'ACTIONS', label: 'Manage Market Data Sources & API Keys', hint: 'DATA', run: handlers.openDataSources },
     { id: 'act-replay', tab: 'ACTIONS', label: 'Start / Exit Bar Replay', hint: 'REPLAY', run: handlers.toggleReplay },
     { id: 'act-backtest', tab: 'ACTIONS', label: 'Open Strategy Tester (Backtest)', hint: 'TESTER', run: handlers.openBacktest },
     { id: 'act-settings', tab: 'ACTIONS', label: 'Open Workspace Settings', hint: 'CTRL+,', run: handlers.openSettings },
@@ -72,6 +74,23 @@ export function buildActionItems(handlers: {
   ];
 }
 
+function extractVenueBadge(path?: string): string | null {
+  if (!path) return null;
+  const p = path.toUpperCase();
+  if (p.includes('BINANCE')) return 'BINANCE';
+  if (p.includes('COINBASE')) return 'COINBASE';
+  if (p.includes('OKX')) return 'OKX';
+  if (p.includes('OANDA')) return 'OANDA';
+  if (p.includes('ALPACA')) return 'ALPACA';
+  if (p.includes('TWELVE DATA')) return '12DATA';
+  return null;
+}
+
+/**
+ * Builds Command Palette symbol rows strictly from the active live catalog.
+ * Hardcoded offline placeholder lists are never emitted, and saved Watchlist items that are not
+ * present in the active feed stay scoped strictly to the Watchlist tab.
+ */
 export function buildSymbolCommandItems(params: {
   hasLiveCatalog: boolean;
   watchlist: ReadonlyArray<string>;
@@ -82,66 +101,56 @@ export function buildSymbolCommandItems(params: {
 }): CommandItem[] {
   const { hasLiveCatalog, watchlist, brokerSymbols, remoteResults, query, onSelect } = params;
   const q = query.trim();
+  const out: CommandItem[] = [];
+  const seenKey = new Set<string>();
+  const liveCodesUpper = new Set<string>();
 
   if (hasLiveCatalog) {
-    const source: BrokerSymbolInfo[] = q && remoteResults !== null ? [...remoteResults] : [...brokerSymbols];
-    const seen = new Set<string>();
-    const out: CommandItem[] = [];
-
-    const pushInfo = (info: BrokerSymbolInfo) => {
-      const key = info.name.toUpperCase();
-      if (!info.name || seen.has(key)) return;
-      seen.add(key);
+    const source: BrokerSymbolInfo[] = remoteResults !== null ? [...remoteResults] : [...brokerSymbols];
+    for (const info of source) {
+      const venue = extractVenueBadge(info.path);
+      const upper = info.name.toUpperCase();
+      const key = `${venue ?? 'MT5'}:${upper}`;
+      if (!info.name || seenKey.has(key)) continue;
+      seenKey.add(key);
+      liveCodesUpper.add(upper);
       const spec = brokerInfoToSymbolSpec(info);
       out.push({
-        id: `sym-${info.name}`,
+        id: `sym-${key}`,
         tab: categoryToPaletteTab(spec.category),
         symbolCode: info.name,
         rawInfo: info,
         inMarketWatch: info.selected,
         label: info.name,
         sublabel: spec.name,
-        hint: spec.category,
+        hint: venue ? `${venue} · ${spec.category}` : spec.category,
         run: () => onSelect(info.name, info),
       });
-    };
-
-    if (!q) {
-      const byUpper = new Map(brokerSymbols.map((b) => [b.name.toUpperCase(), b]));
-      for (const code of watchlist) {
-        const hit = byUpper.get(code.toUpperCase());
-        if (hit) pushInfo(hit);
-        else {
-          seen.add(code.toUpperCase());
-          const spec = getSymbolSpec(code);
-          out.push({
-            id: `sym-${spec.code}`,
-            tab: categoryToPaletteTab(spec.category),
-            symbolCode: spec.code,
-            label: spec.code,
-            sublabel: spec.name,
-            hint: spec.category,
-            run: () => onSelect(spec.code),
-          });
-        }
-      }
     }
-    for (const info of source) pushInfo(info);
-    return out;
   }
 
-  // Offline / legacy EA (< 1.43) fallback
-  const knownCodes = new Set(SYMBOL_LIST.map((s) => s.code));
-  const customWatched: SymbolSpec[] = watchlist.filter((c) => !knownCodes.has(c)).map((c) => getSymbolSpec(c));
-  return [...customWatched, ...SYMBOL_LIST].map((s) => ({
-    id: `sym-${s.code}`,
-    tab: categoryToPaletteTab(s.category),
-    symbolCode: s.code,
-    label: s.code,
-    sublabel: s.name,
-    hint: s.category,
-    run: () => onSelect(s.code),
-  }));
+  // Keep user-pinned watchlist symbols accessible strictly in the Watchlist tab even if absent
+  // from the current query page or offline, without leaking them into live category tabs.
+  if (!q) {
+    for (const code of watchlist) {
+      const upper = code.toUpperCase();
+      if (!upper || liveCodesUpper.has(upper) || seenKey.has(`WL:${upper}`)) continue;
+      seenKey.add(`WL:${upper}`);
+      const spec = getSymbolSpec(code);
+      out.push({
+        id: `wl-${spec.code}`,
+        tab: categoryToPaletteTab(spec.category),
+        symbolCode: spec.code,
+        watchlistOnly: true,
+        label: spec.code,
+        sublabel: spec.name,
+        hint: spec.category,
+        run: () => onSelect(spec.code),
+      });
+    }
+  }
+
+  return out;
 }
 
 export function filterPaletteItems(params: {
@@ -152,26 +161,29 @@ export function filterPaletteItems(params: {
   hasLiveCatalog: boolean;
   hasRemoteResults: boolean;
   brokerAliases: Record<string, string>;
-  onAddCustom: (code: string) => void;
 }): CommandItem[] {
-  const { items, query, tab, watchSet, hasLiveCatalog, hasRemoteResults, brokerAliases, onAddCustom } = params;
+  const { items, query, tab, watchSet, hasLiveCatalog, hasRemoteResults, brokerAliases } = params;
   const q = query.trim().toLowerCase();
   const aliasTarget = q ? brokerAliases[q.toUpperCase()]?.toLowerCase() : undefined;
+
   const base = items.filter((item) => {
     if (tab === 'WATCHLIST') return Boolean(item.symbolCode && watchSet.has(item.symbolCode.toUpperCase()));
+    if (item.watchlistOnly) return false;
     if (tab !== 'ALL') return item.tab === tab;
     return true;
   });
+
   if (!q) {
     if (tab === 'ALL') {
       const pinned = base.filter((i) => i.symbolCode && watchSet.has(i.symbolCode.toUpperCase()));
-      const extra = base.filter((i) => i.symbolCode && !watchSet.has(i.symbolCode.toUpperCase())).slice(0, 12);
-      const acts = base.filter((i) => !i.symbolCode).slice(0, 5);
+      const extra = base.filter((i) => i.symbolCode && !watchSet.has(i.symbolCode.toUpperCase())).slice(0, 14);
+      const acts = base.filter((i) => !i.symbolCode).slice(0, 6);
       return [...pinned, ...extra, ...acts];
     }
     return base;
   }
-  const matched = base.filter((i) => {
+
+  return base.filter((i) => {
     if (hasLiveCatalog && hasRemoteResults && i.symbolCode) return true;
     const lbl = i.label.toLowerCase();
     return (
@@ -181,23 +193,46 @@ export function filterPaletteItems(params: {
       i.hint.toLowerCase().includes(q)
     );
   });
-  if (!hasLiveCatalog && tab !== 'ACTIONS' && tab !== 'WATCHLIST') {
-    const customCode = normalizeSymbolCode(query);
-    const validCustom =
-      /^[A-Za-z0-9._#-]{2,20}$/.test(customCode) &&
-      !items.some((i) => i.symbolCode?.toUpperCase() === customCode.toUpperCase());
-    if (validCustom) {
-      const inferred = getSymbolSpec(customCode);
-      matched.unshift({
-        id: `custom-${customCode}`,
-        tab: categoryToPaletteTab(inferred.category),
-        symbolCode: customCode,
-        label: customCode,
-        sublabel: `${inferred.name} · Add custom MT5 symbol`,
-        hint: 'MT5',
-        run: () => onAddCustom(customCode),
-      });
+}
+
+export function describeEmptyPaletteState(params: {
+  searching: boolean;
+  query: string;
+  tab: PaletteTab;
+  apiCatalogActive: boolean;
+  hasLiveCatalog: boolean;
+}): EmptyPaletteState {
+  const { searching, query, tab, apiCatalogActive, hasLiveCatalog } = params;
+  const q = query.trim();
+  if (searching) return { message: q ? `Searching live symbols for "${q}"...` : 'Loading live symbols...' };
+  if (q) return { message: `No matching ${apiCatalogActive ? 'symbols' : 'MT5 symbols'} or commands for "${q}".` };
+  if (tab === 'WATCHLIST') return { message: 'Your watchlist is empty. Search a live symbol and click + to pin it.' };
+  if (apiCatalogActive) {
+    if (tab === 'FX' || tab === 'METALS' || tab === 'INDEX') {
+      const label = tab === 'FX' ? 'Forex' : tab === 'METALS' ? 'Metals' : 'Indices';
+      return {
+        message: `No ${label} symbols from your active data sources. Add an OANDA or Twelve Data key, or switch to MetaTrader 5.`,
+        primaryAction: { label: 'Open Data Sources', target: 'data-sources' },
+      };
     }
+    if (tab === 'STOCKS') {
+      return {
+        message: 'No Stocks symbols from your active data sources. Add an Alpaca or Twelve Data key, or switch to MetaTrader 5.',
+        primaryAction: { label: 'Open Data Sources', target: 'data-sources' },
+      };
+    }
+    return {
+      message: 'No live symbols returned by your active data sources. Check your enabled providers or network connection.',
+      primaryAction: { label: 'Open Data Sources', target: 'data-sources' },
+    };
   }
-  return matched;
+  if (!hasLiveCatalog) {
+    return {
+      message: 'Connect MetaTrader 5 to browse live broker symbols, or switch to free Market Data APIs.',
+      primaryAction: { label: 'Connect MT5', target: 'connect-mt5' },
+      secondaryAction: { label: 'Data Sources', target: 'data-sources' },
+    };
+  }
+  const tabLabel = PALETTE_TABS.find((t) => t.id === tab)?.label ?? 'matching';
+  return { message: `No ${tabLabel} symbols listed in your connected MT5 broker catalog.` };
 }

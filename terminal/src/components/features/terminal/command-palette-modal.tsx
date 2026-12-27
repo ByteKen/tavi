@@ -1,23 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, BarChart3, Check, Loader2, Plug, Plus, Rewind, Search, Settings, Sparkles } from 'lucide-react';
+import { Loader2, Search } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { SymbolIcon } from '@/components/shared/symbol-icon';
 import { getMarketDataset } from '@/hooks/use-market-stream';
+import { dataSourceClient } from '@/lib/bridge/data-source-client';
 import { mt5Client } from '@/lib/bridge/mt5-client';
 import { cn } from '@/lib/utils';
 import { useBacktestStore } from '@/stores/backtest-state';
 import { ingestBrokerSymbolsCatalog, useBrokerSymbolsStore } from '@/stores/broker-symbols-state';
+import { useChartTabsStore } from '@/stores/chart-tabs-state';
+import { useDataSourceStore } from '@/stores/data-source-state';
 import { useReplayStore } from '@/stores/replay-state';
 import { useWatchlistStore } from '@/stores/watchlist-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
-import { buildActionItems, buildSymbolCommandItems, filterPaletteItems, PALETTE_TABS } from './command-palette-utils';
+import { CommandPaletteList } from './command-palette-list';
+import {
+  buildActionItems,
+  buildSymbolCommandItems,
+  describeEmptyPaletteState,
+  filterPaletteItems,
+  PALETTE_TABS,
+} from './command-palette-utils';
 import type { BrokerSymbolInfo } from '@/lib/bridge/mt5-mappers';
 import type { PaletteTab } from './command-palette-utils';
 
 export function CommandPaletteModal() {
   const open = useWorkspaceStore((s) => s.commandPaletteOpen);
   const setOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
-  const setSymbol = useWorkspaceStore((s) => s.setSymbol);
+  const openOrActivateTab = useChartTabsStore((s) => s.openOrActivateTab);
   const setTimeframe = useWorkspaceStore((s) => s.setTimeframe);
   const openSettingsModal = useWorkspaceStore((s) => s.openSettingsModal);
   const setRightDockTab = useWorkspaceStore((s) => s.setRightDockTab);
@@ -25,17 +34,12 @@ export function CommandPaletteModal() {
   const toggleEma = useWorkspaceStore((s) => s.toggleEma);
   const toggleVwap = useWorkspaceStore((s) => s.toggleVwap);
   const connected = useWorkspaceStore((s) => s.bridge.connected);
-
-  const watchlist = useWatchlistStore((s) => s.symbols);
-  const addSymbol = useWatchlistStore((s) => s.addSymbol);
-  const toggleSymbol = useWatchlistStore((s) => s.toggleSymbol);
-
-  const brokerSymbols = useBrokerSymbolsStore((s) => s.symbols);
-  const brokerTotal = useBrokerSymbolsStore((s) => s.totalCount);
-  const brokerServer = useBrokerSymbolsStore((s) => s.server);
-  const brokerAliases = useBrokerSymbolsStore((s) => s.aliases);
-  const registerDiscovered = useBrokerSymbolsStore((s) => s.registerDiscovered);
-  const hasLiveCatalog = connected && (brokerSymbols.length > 0 || brokerTotal > 0);
+  const activeSource = useDataSourceStore((s) => s.config.activeSource);
+  const dataSourceConnected = useDataSourceStore((s) => s.status.connected);
+  const apiCatalogActive = activeSource !== 'mt5';
+  const { symbols: watchlist, toggleSymbol } = useWatchlistStore();
+  const { symbols: brokerSymbols, totalCount: brokerTotal, server: brokerServer, aliases: brokerAliases, registerDiscovered } = useBrokerSymbolsStore();
+  const hasLiveCatalog = apiCatalogActive ? true : (connected && (brokerSymbols.length > 0 || brokerTotal > 0));
 
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<PaletteTab>('ALL');
@@ -47,15 +51,17 @@ export function CommandPaletteModal() {
   useEffect(() => {
     if (open) {
       setActiveIdx(0); setTab('ALL');
-      if (connected && brokerSymbols.length === 0) void mt5Client.getSymbols(false).then(ingestBrokerSymbolsCatalog).catch(() => {});
+      if (!apiCatalogActive && connected && brokerSymbols.length === 0) {
+        void mt5Client.getSymbols(false).then(ingestBrokerSymbolsCatalog).catch(() => {});
+      }
     } else {
       setQuery(''); setRemoteResults(null); setSearching(false);
     }
-  }, [open, connected, brokerSymbols.length]);
+  }, [open, connected, apiCatalogActive, brokerSymbols.length]);
 
   useEffect(() => {
     const raw = query.trim();
-    if (!open || !hasLiveCatalog || tab === 'ACTIONS' || tab === 'WATCHLIST' || !raw) {
+    if (!open || !hasLiveCatalog || tab === 'ACTIONS' || tab === 'WATCHLIST' || (!raw && !apiCatalogActive)) {
       setRemoteResults(null); setSearching(false);
       return;
     }
@@ -63,13 +69,16 @@ export function CommandPaletteModal() {
     const seq = ++searchSeqRef.current;
     setSearching(true);
     const timer = window.setTimeout(() => {
-      void mt5Client.searchSymbols(effectiveQuery, 60)
+      const searchPromise = apiCatalogActive
+        ? dataSourceClient.searchSymbols(raw, 60)
+        : mt5Client.searchSymbols(effectiveQuery, 60);
+      void searchPromise
         .then((res) => { if (seq === searchSeqRef.current) { setRemoteResults(res.symbols ?? []); setActiveIdx(0); } })
         .catch(() => { if (seq === searchSeqRef.current) setRemoteResults(null); })
         .finally(() => { if (seq === searchSeqRef.current) setSearching(false); });
-    }, 140);
+    }, raw ? 140 : 0);
     return () => window.clearTimeout(timer);
-  }, [open, hasLiveCatalog, query, tab, brokerAliases]);
+  }, [open, hasLiveCatalog, apiCatalogActive, dataSourceConnected, query, tab, brokerAliases]);
 
   const watchSet = useMemo(() => new Set(watchlist.map((s) => s.toUpperCase())), [watchlist]);
 
@@ -91,12 +100,13 @@ export function CommandPaletteModal() {
       if (bars.length >= 2) { rep.enterPickMode(ws.symbol, ws.timeframe); close(); } else openBacktest();
     };
     const symbols = buildSymbolCommandItems({
-      hasLiveCatalog, watchlist, brokerSymbols, remoteResults, query,
-      onSelect: (code, info) => { if (info) registerDiscovered([info]); setSymbol(code); close(); },
+      hasLiveCatalog, watchlist, brokerSymbols: apiCatalogActive ? [] : brokerSymbols, remoteResults, query,
+      onSelect: (code, info) => { if (info) registerDiscovered([info]); openOrActivateTab(code); close(); },
     });
     const actions = buildActionItems({
       openAgent: () => { setRightDockTab('agent'); close(); },
       openSettings: () => { close(); openSettingsModal('appearance'); },
+      openDataSources: () => { close(); openSettingsModal('data-sources'); },
       openConnect: () => { close(); setConnectModalOpen(true); },
       toggleReplay, openBacktest,
       toggleEma: () => { toggleEma(); close(); },
@@ -105,17 +115,26 @@ export function CommandPaletteModal() {
     });
     return [...symbols, ...actions];
   }, [
-    hasLiveCatalog, watchlist, brokerSymbols, remoteResults, query, registerDiscovered,
-    setOpen, setSymbol, setTimeframe, openSettingsModal, setRightDockTab, setConnectModalOpen, toggleEma, toggleVwap,
+    hasLiveCatalog, apiCatalogActive, watchlist, brokerSymbols, remoteResults, query, registerDiscovered,
+    setOpen, openOrActivateTab, setTimeframe, openSettingsModal, setRightDockTab, setConnectModalOpen, toggleEma, toggleVwap,
   ]);
 
   const filtered = useMemo(
-    () => filterPaletteItems({
-      items, query, tab, watchSet, hasLiveCatalog, hasRemoteResults: remoteResults !== null, brokerAliases,
-      onAddCustom: (code) => { addSymbol(code); setSymbol(code); setOpen(false); setQuery(''); },
-    }),
-    [items, query, tab, watchSet, hasLiveCatalog, remoteResults, brokerAliases, addSymbol, setSymbol, setOpen],
+    () => filterPaletteItems({ items, query, tab, watchSet, hasLiveCatalog, hasRemoteResults: remoteResults !== null, brokerAliases }),
+    [items, query, tab, watchSet, hasLiveCatalog, remoteResults, brokerAliases],
   );
+
+  const emptyState = useMemo(
+    () => describeEmptyPaletteState({ searching, query, tab, apiCatalogActive, hasLiveCatalog }),
+    [searching, query, tab, apiCatalogActive, hasLiveCatalog],
+  );
+
+  const runEmptyAction = (target: 'data-sources' | 'connect-mt5') => {
+    setOpen(false);
+    setQuery('');
+    if (target === 'data-sources') openSettingsModal('data-sources');
+    else setConnectModalOpen(true);
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIdx((i) => (filtered.length === 0 ? 0 : (i + 1) % filtered.length)); }
@@ -144,12 +163,12 @@ export function CommandPaletteModal() {
                 autoFocus type="text" value={query}
                 onChange={(e) => { setQuery(e.target.value); setActiveIdx(0); }}
                 onKeyDown={handleKeyDown}
-                placeholder={hasLiveCatalog ? `Search ${brokerTotal.toLocaleString()} raw MT5 symbols (${brokerServer || 'broker'})…` : 'Search symbol (e.g. GOLD, EURUSD, US30Cash) or command…'}
+                placeholder={activeSource === 'auto' ? 'Search live symbols (or BINANCE:BTCUSDT) or command…' : apiCatalogActive ? `Search ${activeSource.toUpperCase()} live symbols or commands…` : hasLiveCatalog ? `Search ${brokerTotal.toLocaleString()} raw MT5 symbols (${brokerServer || 'broker'})…` : 'Search commands or connect a data source…'}
                 className="w-full bg-transparent text-[12px] text-ink placeholder:text-ink-muted outline-none"
               />
               {hasLiveCatalog && (
                 <span className="hidden sm:inline shrink-0 rounded-[3px] border border-bull/35 bg-bull/12 px-1.5 py-0.5 font-num text-[8.5px] font-semibold text-bull-bright">
-                  MT5 RAW
+                  {activeSource === 'auto' ? 'MULTI-SOURCE' : apiCatalogActive ? activeSource.toUpperCase() : 'MT5 RAW'}
                 </span>
               )}
               <kbd className="rounded-[3px] border border-line bg-elevated px-1.5 py-0.5 font-num text-[9px] text-ink-muted">ESC</kbd>
@@ -171,71 +190,18 @@ export function CommandPaletteModal() {
               ))}
             </div>
 
-            <div className="max-h-[340px] overflow-y-auto p-1.5">
-              {filtered.length === 0 ? (
-                <div className="px-3 py-6 text-center text-[11px] text-ink-muted">
-                  {searching ? `Searching MT5 symbols for “${query}”…` : `No matching MT5 symbols or commands for “${query}”.`}
-                </div>
-              ) : (
-                filtered.map((item, idx) => {
-                  const pinned = Boolean(item.symbolCode && watchSet.has(item.symbolCode.toUpperCase()));
-                  return (
-                    <div
-                      key={item.id}
-                      onMouseEnter={() => setActiveIdx(idx)}
-                      className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded-[4px] px-2 py-1.5 transition-colors',
-                        idx === activeIdx ? 'bg-hover text-ink' : 'text-ink-secondary hover:bg-hover/70 hover:text-ink',
-                      )}
-                    >
-                      <button type="button" onClick={item.run} className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-[11.5px] cursor-pointer">
-                        {item.symbolCode ? <SymbolIcon symbol={item.symbolCode} description={item.sublabel} size="sm" /> : <ActionIcon id={item.id} />}
-                        <span className="flex min-w-0 items-baseline gap-1.5 truncate">
-                          <span className={item.symbolCode ? 'font-semibold text-ink' : ''}>{item.label}</span>
-                          {item.sublabel && <span className="truncate text-[10.5px] text-ink-muted">{item.sublabel}</span>}
-                        </span>
-                      </button>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {item.inMarketWatch && <span className="font-num text-[8px] text-ink-muted">MW</span>}
-                        <span className="font-num text-[9px] uppercase tracking-[0.06em] text-ink-muted">{item.hint}</span>
-                        {item.symbolCode && (
-                          <button
-                            type="button"
-                            title={pinned ? 'In watchlist (click to remove)' : 'Add to watchlist'}
-                            aria-label={pinned ? `Remove ${item.symbolCode} from watchlist` : `Add ${item.symbolCode} to watchlist`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (item.rawInfo) registerDiscovered([item.rawInfo]);
-                              toggleSymbol(item.symbolCode!);
-                            }}
-                            className={cn(
-                              'flex h-5 w-5 items-center justify-center rounded-[3px] border transition-colors cursor-pointer',
-                              pinned
-                                ? 'border-bull/50 bg-bull/15 text-bull-bright hover:border-bear/60 hover:bg-bear/15 hover:text-bear-bright'
-                                : 'border-line bg-elevated text-ink-secondary hover:border-white hover:bg-white hover:text-black',
-                            )}
-                          >
-                            {pinned ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+            <CommandPaletteList
+              items={filtered}
+              activeIdx={activeIdx}
+              watchSet={watchSet}
+              emptyState={emptyState}
+              onHover={setActiveIdx}
+              onToggleWatch={(code, rawInfo) => { if (rawInfo) registerDiscovered([rawInfo]); toggleSymbol(code); }}
+              onEmptyAction={runEmptyAction}
+            />
           </motion.div>
         </motion.div>
       )}
     </AnimatePresence>
   );
-}
-
-function ActionIcon({ id }: { id: string }) {
-  if (id === 'act-replay') return <Rewind className="h-3.5 w-3.5 shrink-0 text-amber-300" />;
-  if (id === 'act-backtest') return <BarChart3 className="h-3.5 w-3.5 shrink-0 text-amber-300" />;
-  if (id === 'act-agent') return <Sparkles className="h-3.5 w-3.5 shrink-0 text-white" />;
-  if (id === 'act-settings') return <Settings className="h-3.5 w-3.5 shrink-0 text-ink-secondary" />;
-  if (id === 'act-mt5') return <Plug className="h-3.5 w-3.5 shrink-0 text-bull-bright" />;
-  return <Activity className="h-3.5 w-3.5 shrink-0 text-ink-muted" />;
 }

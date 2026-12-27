@@ -4,6 +4,7 @@ pub mod backtest_handler;
 pub mod backtest_loop_handler;
 pub mod bridge_handler;
 pub mod chat_handler;
+pub mod data_source_handler;
 pub mod order_handler;
 pub mod terminal_handler;
 pub mod updater_handler;

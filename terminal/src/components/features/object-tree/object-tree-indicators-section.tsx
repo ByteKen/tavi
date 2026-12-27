@@ -3,6 +3,7 @@ import { Activity, BarChart2, CandlestickChart, Code2 } from 'lucide-react';
 import { getSymbolSpec } from '@/constants/symbols';
 import { createDefaultScriptUiPrefs } from '@/lib/market/indicator-settings-utils';
 import { cn } from '@/lib/utils';
+import { formatActiveFeedLabel, useDataSourceStore } from '@/stores/data-source-state';
 import { useIndicatorSettingsStore } from '@/stores/indicator-settings-state';
 import { useReplayStore } from '@/stores/replay-state';
 import { useScriptStore } from '@/stores/script-state';
@@ -13,6 +14,10 @@ export function ObjectTreeIndicatorsSection() {
   const symbol = useWorkspaceStore((s) => s.symbol);
   const timeframe = useWorkspaceStore((s) => s.timeframe);
   const bridgeConnected = useWorkspaceStore((s) => s.bridge.connected);
+  const dataConfig = useDataSourceStore((s) => s.config);
+  const dataStatus = useDataSourceStore((s) => s.status);
+  const feedLabel = formatActiveFeedLabel(dataConfig, dataStatus, bridgeConnected);
+  const feedLive = dataConfig.activeSource === 'mt5' ? bridgeConnected : dataStatus.connected;
   const showEma = useWorkspaceStore((s) => s.showEma);
   const showVwap = useWorkspaceStore((s) => s.showVwap);
   const showVolume = useWorkspaceStore((s) => s.showVolume);
@@ -102,14 +107,14 @@ export function ObjectTreeIndicatorsSection() {
           <span className="flex min-w-0 items-center gap-2">
             <CandlestickChart className="h-4 w-4 shrink-0 text-ink-secondary" />
             <span className="truncate">
-              {spec.code} · {replayActive ? 'REPLAY' : 'MT5'}, {timeframe}
+              {spec.code} · {replayActive ? 'REPLAY' : feedLabel}, {timeframe}
             </span>
           </span>
           <span
             aria-hidden="true"
             className={cn(
               'h-1.5 w-1.5 shrink-0 rounded-full',
-              replayActive ? 'bg-amber-400' : bridgeConnected ? 'bg-bull-bright' : 'bg-line-focus',
+              replayActive ? 'bg-amber-400' : feedLive ? 'bg-bull-bright' : 'bg-line-focus',
             )}
           />
         </div>

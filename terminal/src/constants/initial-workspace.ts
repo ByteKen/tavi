@@ -14,12 +14,21 @@ export const INITIAL_POSITIONS: Position[] = [];
 
 export const INITIAL_PENDING_ORDERS: PendingOrder[] = [];
 
+function initialFeedMessage(): string {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem('tavi.data-source.v1') : null;
+    const src = raw ? (JSON.parse(raw) as { activeSource?: string }).activeSource : null;
+    if (src && src !== 'mt5') return 'Market Data APIs active · Paper trading ready';
+  } catch { /* ignore */ }
+  return 'Waiting for MetaTrader 5 bridge connection...';
+}
+
 export const INITIAL_BRIDGE_LOGS: BridgeLogEntry[] = [
   {
     id: 'l-init',
     tsUtc: new Date().toISOString().slice(11, 19),
     level: 'INFO',
-    message: 'Waiting for MetaTrader 5 bridge connection…',
+    message: initialFeedMessage(),
   },
 ];
 

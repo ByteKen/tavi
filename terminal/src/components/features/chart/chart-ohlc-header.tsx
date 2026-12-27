@@ -4,6 +4,7 @@ import { getSymbolSpec } from '@/constants/symbols';
 import { tickBus } from '@/lib/market/tick-bus';
 import { formatPrice, formatSignedPct } from '@/lib/risk/risk-utils';
 import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
+import { formatActiveFeedLabel, useDataSourceStore } from '@/stores/data-source-state';
 import { useReplayStore } from '@/stores/replay-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { ChartIndicatorLegend } from './chart-indicator-legend';
@@ -25,6 +26,9 @@ export function ChartOhlcHeader({ onHoverBinder }: ChartOhlcHeaderProps) {
   const symbol = useWorkspaceStore((s) => s.symbol);
   const timeframe = useWorkspaceStore((s) => s.timeframe);
   const connected = useWorkspaceStore((s) => s.bridge.connected);
+  const dataConfig = useDataSourceStore((s) => s.config);
+  const dataStatus = useDataSourceStore((s) => s.status);
+  const feedLabel = formatActiveFeedLabel(dataConfig, dataStatus, connected);
   const appearance = useChartAppearanceStore((s) => s.appearance);
   const replayStatus = useReplayStore((s) => s.status);
   const replaySourceLabel = useReplayStore((s) => s.sourceLabel);
@@ -118,7 +122,7 @@ export function ChartOhlcHeader({ onHoverBinder }: ChartOhlcHeaderProps) {
           </span>
         ) : (
           <span className="text-[10.5px] text-ink-muted">
-            {connected ? 'MT5 Raw' : 'MT5 Offline'}
+            {feedLabel}
           </span>
         )}
 

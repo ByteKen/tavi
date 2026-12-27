@@ -6,6 +6,7 @@ import { getSymbolSpec } from '@/constants/symbols';
 import { formatShortcut } from '@/lib/platform';
 import { cn } from '@/lib/utils';
 import { useBrokerSymbolsStore } from '@/stores/broker-symbols-state';
+import { useDataSourceStore } from '@/stores/data-source-state';
 import { useWatchlistStore } from '@/stores/watchlist-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import type { SymbolCode } from '@/lib/market/market.types';
@@ -39,6 +40,7 @@ export function ChartTabSymbolPopover({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const watchlist = useWatchlistStore((s) => s.symbols);
+  const activeSource = useDataSourceStore((s) => s.config.activeSource);
   const brokerSymbols = useBrokerSymbolsStore((s) => s.symbols);
   const brokerVersion = useBrokerSymbolsStore((s) => s.version);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
@@ -80,7 +82,7 @@ export function ChartTabSymbolPopover({
       out.push({ code: spec.code, name: spec.name, pinned: true });
     }
 
-    if (q || out.length < 8) {
+    if (activeSource === 'mt5' && (q || out.length < 8)) {
       for (const item of brokerSymbols) {
         if (out.length >= 36) break;
         const key = item.name.toUpperCase();
@@ -92,7 +94,7 @@ export function ChartTabSymbolPopover({
       }
     }
     return out;
-  }, [query, watchlist, brokerSymbols, brokerVersion]);
+  }, [query, watchlist, activeSource, brokerSymbols, brokerVersion]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -184,7 +186,7 @@ export function ChartTabSymbolPopover({
         >
           <span className="flex items-center gap-1.5">
             <Plus className="h-3 w-3" />
-            <span>Browse all broker symbols…</span>
+            <span>Browse all symbols…</span>
           </span>
           <span className="font-num text-[9.5px] text-ink-muted">{formatShortcut('Ctrl+K')}</span>
         </button>

@@ -62,17 +62,23 @@ export const DEFAULT_WATCHLIST: readonly SymbolCode[] = [
   'ETHUSD',
 ];
 
+export const API_DEFAULT_WATCHLIST: readonly SymbolCode[] = [
+  'BTCUSD',
+  'ETHUSD',
+  'SOLUSD',
+  'XRPUSD',
+];
+
 export const SYMBOLS: Record<string, SymbolSpec> = Object.fromEntries(
   CATALOG.map((spec) => [spec.code, spec]),
 );
 
-export const SYMBOL_LIST: SymbolSpec[] = [...CATALOG];
-
 export function stripBrokerSuffix(raw: string): string {
-  return raw
-    .trim()
+  const withoutVenue = raw.trim().replace(/^(?:BINANCE|COINBASE|CB|OKX|OANDA|ALPACA|TWELVEDATA|TD):/i, '');
+  return withoutVenue
     .toUpperCase()
-    .replace(/(\.RAW|\.PRO|\.CASH|\.ECN|\.R|_I|MICRO|CASH|[#.]+)$/i, '')
+    .replace(/[/_-]+/g, '')
+    .replace(/(\.RAW|\.PRO|\.CASH|\.ECN|\.R|MICRO|CASH|[#.]+)$/i, '')
     .replace(/^([A-Z]{6})[MC]$/, '$1');
 }
 
@@ -120,16 +126,17 @@ export function getSymbolSpec(code: string): SymbolSpec {
   if (cached) return cached;
 
   const base = stripBrokerSuffix(norm);
-  const alias = SYMBOLS[base];
+  const cryptoFlat = base.replace(/(USDT|USDC|FDUSD)$/, 'USD');
+  const alias = SYMBOLS[base] ?? SYMBOLS[cryptoFlat];
   let spec: SymbolSpec;
   if (alias) {
     spec = { ...alias, code: norm };
-  } else if (base.startsWith('GOLD') || base.startsWith('XAU')) {
+  } else if (base.startsWith('GOLD') || base.startsWith('XAU') || base.startsWith('PAXG') || base.startsWith('XAUT')) {
     spec = { code: norm, name: 'Gold Spot', category: 'METALS', precision: 2, pipSize: 0.1, pipValuePerLot: 10, marginPerLot: 1868 };
   } else if (base.startsWith('SILVER') || base.startsWith('XAG')) {
     spec = { code: norm, name: 'Silver Spot', category: 'METALS', precision: 3, pipSize: 0.01, pipValuePerLot: 50, marginPerLot: 920 };
-  } else if (/^(BTC|ETH|SOL|BNB|LTC)/.test(base)) {
-    spec = { code: norm, name: `${base.slice(0, 3)} / USD`, category: 'CRYPTO', precision: 2, pipSize: 1, pipValuePerLot: 1, marginPerLot: 500 };
+  } else if (/(USDT|USDC|FDUSD)$/.test(base) || /^(BTC|ETH|SOL|BNB|LTC|XRP|ADA|DOGE|AVAX|LINK|SUI|TON)/.test(base)) {
+    spec = { code: norm, name: `${cryptoFlat.replace(/USD$/, '')} / USD`, category: 'CRYPTO', precision: 2, pipSize: 1, pipValuePerLot: 1, marginPerLot: 500 };
   } else if (/^[A-Z]{6}$/.test(base) && FX_MAJOR_NAMES[base.slice(0, 3)] && FX_MAJOR_NAMES[base.slice(3, 6)]) {
     const a = base.slice(0, 3);
     const b = base.slice(3, 6);
@@ -143,10 +150,10 @@ export function getSymbolSpec(code: string): SymbolSpec {
       pipValuePerLot: isJpy ? 6.65 : 10,
       marginPerLot: 350,
     };
-  } else if (/(100|225|30|40|50|500|DAX|SPX|NDX|USTEC|FTSE)/.test(base)) {
+  } else if (/(100|225|30|40|50|500|DAX|SPX|NDX|DJI|USTEC|FTSE)/.test(base)) {
     spec = { code: norm, name: `${norm} Index`, category: 'INDEX', precision: 1, pipSize: 1, pipValuePerLot: 1, marginPerLot: 800 };
   } else {
-    spec = { code: norm, name: 'MT5 Custom', category: 'CUSTOM', precision: 2, pipSize: 0.01, pipValuePerLot: 10, marginPerLot: 400 };
+    spec = { code: norm, name: 'Market Instrument', category: 'CUSTOM', precision: 2, pipSize: 0.01, pipValuePerLot: 10, marginPerLot: 400 };
   }
   dynamicSpecCache.set(norm, spec);
   return spec;

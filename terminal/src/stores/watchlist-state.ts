@@ -1,13 +1,27 @@
 import { create } from 'zustand';
-import { DEFAULT_WATCHLIST, normalizeSymbolCode } from '@/constants/symbols';
+import { API_DEFAULT_WATCHLIST, DEFAULT_WATCHLIST, normalizeSymbolCode } from '@/constants/symbols';
 import { migrateSymbolListToRaw } from '@/lib/market/broker-symbols';
 import type { SymbolCode } from '@/lib/market/market.types';
 
 const LS_KEY = 'tavi.watchlist.v2';
 const LEGACY_LS_KEY = 'tavi.watchlist.v1';
 const BY_SERVER_KEY = 'tavi.watchlist.byServer.v1';
+const DATA_SOURCE_LS_KEY = 'tavi.data-source.v1';
+const DATA_API_SCOPE = '__data_api__';
 const LEGACY_DEFAULTS = ['XAUUSD', 'EURUSD', 'NAS100', 'GBPJPY'];
 export const MAX_WATCHLIST_SYMBOLS = 24;
+
+function isPersistedApiMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem(DATA_SOURCE_LS_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { activeSource?: unknown };
+    return typeof parsed?.activeSource === 'string' && parsed.activeSource !== 'mt5';
+  } catch {
+    return false;
+  }
+}
 
 function sanitizeSymbols(raw: unknown): SymbolCode[] | null {
   if (!Array.isArray(raw)) return null;
@@ -47,7 +61,7 @@ function writeByServerMap(map: Record<string, SymbolCode[]>): void {
   }
 }
 
-function readInitialWatchlist(): SymbolCode[] {
+function readMt5Watchlist(): SymbolCode[] {
   if (typeof window === 'undefined') return [...DEFAULT_WATCHLIST];
   try {
     const v2 = sanitizeSymbols(JSON.parse(window.localStorage.getItem(LS_KEY) ?? 'null'));
@@ -62,10 +76,20 @@ function readInitialWatchlist(): SymbolCode[] {
   }
 }
 
+function readInitialState(): { symbols: SymbolCode[]; activeServer: string | null } {
+  if (isPersistedApiMode()) {
+    const savedApi = sanitizeSymbols(readByServerMap()[DATA_API_SCOPE]);
+    return { symbols: savedApi ?? [...API_DEFAULT_WATCHLIST], activeServer: DATA_API_SCOPE };
+  }
+  return { symbols: readMt5Watchlist(), activeServer: null };
+}
+
 function persistWatchlist(symbols: SymbolCode[], server: string | null): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(LS_KEY, JSON.stringify(symbols));
+    if (server !== DATA_API_SCOPE) {
+      window.localStorage.setItem(LS_KEY, JSON.stringify(symbols));
+    }
     if (server) {
       const map = readByServerMap();
       map[server] = symbols;
@@ -82,6 +106,7 @@ interface WatchlistStore {
   addSymbol: (code: string) => void;
   removeSymbol: (code: string) => void;
   toggleSymbol: (code: string) => boolean;
+  syncForDataSourceMode: (isApiMode: boolean, mt5Server?: string) => void;
   syncForBrokerServer: (
     server: string,
     marketWatchNames: ReadonlyArray<string>,
@@ -91,9 +116,11 @@ interface WatchlistStore {
   resetDefaults: () => void;
 }
 
+const initialWatchlist = readInitialState();
+
 export const useWatchlistStore = create<WatchlistStore>((set, get) => ({
-  symbols: readInitialWatchlist(),
-  activeServer: null,
+  symbols: initialWatchlist.symbols,
+  activeServer: initialWatchlist.activeServer,
 
   addSymbol: (raw) => {
     const code = normalizeSymbolCode(raw);
@@ -131,6 +158,23 @@ export const useWatchlistStore = create<WatchlistStore>((set, get) => ({
     persistWatchlist(next, activeServer);
     set({ symbols: next });
     return true;
+  },
+
+  syncForDataSourceMode: (isApiMode, mt5Server) => {
+    const curServer = get().activeServer;
+    if (isApiMode) {
+      if (curServer === DATA_API_SCOPE) return;
+      const savedApi = sanitizeSymbols(readByServerMap()[DATA_API_SCOPE]);
+      const next = savedApi ?? [...API_DEFAULT_WATCHLIST];
+      persistWatchlist(next, DATA_API_SCOPE);
+      set({ symbols: next, activeServer: DATA_API_SCOPE });
+      return;
+    }
+    const targetMt5 = mt5Server?.trim() || null;
+    if (curServer !== DATA_API_SCOPE && curServer === targetMt5) return;
+    const savedMt5 = targetMt5 ? sanitizeSymbols(readByServerMap()[targetMt5]) : null;
+    const next = savedMt5 ?? readMt5Watchlist();
+    set({ symbols: next, activeServer: targetMt5 });
   },
 
   syncForBrokerServer: (rawServer, marketWatchNames, aliases) => {
@@ -176,8 +220,10 @@ export const useWatchlistStore = create<WatchlistStore>((set, get) => ({
   },
 
   resetDefaults: () => {
-    const next = [...DEFAULT_WATCHLIST];
-    persistWatchlist(next, null);
-    set({ symbols: next, activeServer: null });
+    const isApi = get().activeServer === DATA_API_SCOPE;
+    const next = isApi ? [...API_DEFAULT_WATCHLIST] : [...DEFAULT_WATCHLIST];
+    const scope = isApi ? DATA_API_SCOPE : null;
+    persistWatchlist(next, scope);
+    set({ symbols: next, activeServer: scope });
   },
 }));

@@ -43,6 +43,7 @@ export interface RawBrokerDeal {
 }
 
 export interface LiveTickEvent {
+  source?: 'mt5' | 'api';
   symbol: string;
   bid: number;
   ask: number;

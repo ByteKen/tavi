@@ -7,49 +7,33 @@ pub mod use_cases;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
-use adapters::agent_hub::AgentHub;
-use adapters::alert_engine::AlertEngine;
-use adapters::mcp_server::{spawn_mcp_server, McpDeps};
-use adapters::mt5_bridge::Mt5BridgeServer;
-use adapters::mt5_listeners::spawn_bridge_listeners;
-use adapters::mt5_log_tail::spawn_log_watcher;
-use adapters::mt5_supervisor::WindowsMt5Supervisor;
-use adapters::mtf_cache::spawn_mtf_prewarm;
-use adapters::single_instance::{acquire_single_instance, SingleInstanceOutcome, SingleInstanceState};
-use adapters::sqlite_bar_warehouse::SqliteBarWarehouse;
-use adapters::sqlite_repo::SqliteWorkspaceRepo;
-use adapters::tray::{ensure_main_window, setup_system_tray_with_retry};
-use adapters::whisper_model_http::{serve_whisper_model_request, spawn_whisper_model_server};
-use adapters::win_autostart::WindowsAutostartAdapter;
-use adapters::win_credentials::WindowsCredentialStore;
-use adapters::ws_server::spawn_ws_server;
-use domain::bridge_protocol::EaInboundMsg;
-use domain::market::RiskGuardConfig;
-use handlers::agent_handler::{
-    clear_ai_chart_plan, clear_ghost_setup, emit_test_trigger, get_agent_telemetry,
-    get_latest_snapshot, get_market_context, propose_ghost_setup, submit_chart_snapshot,
-    submit_script_validation, update_agent_config,
+use adapters::{
+    agent::hub::AgentHub, alert_engine::AlertEngine, data_api::poller::DataApiRuntime,
+    mcp::server::{spawn_mcp_server, McpDeps}, mt5::bridge::Mt5BridgeServer,
+    mt5::listeners::spawn_bridge_listeners, mt5::log_tail::spawn_log_watcher,
+    mt5::supervisor::WindowsMt5Supervisor, mtf_cache::spawn_mtf_prewarm,
+    platform::single_instance::{acquire_single_instance, SingleInstanceOutcome, SingleInstanceState},
+    storage::sqlite_bar_warehouse::SqliteBarWarehouse, storage::sqlite_repo::SqliteWorkspaceRepo,
+    platform::tray::{ensure_main_window, setup_system_tray_with_retry},
+    voice::whisper_model_http::{serve_whisper_model_request, spawn_whisper_model_server},
+    platform::win_autostart::WindowsAutostartAdapter, platform::win_credentials::WindowsCredentialStore, ws::server::spawn_ws_server,
 };
-use handlers::alert_handler::{clear_alert_logs, delete_price_alert, dispatch_fired_alerts, load_price_alerts, test_desktop_alert, toggle_price_alert, upsert_price_alert, AlertEngineState};
-use handlers::backtest_handler::{backtest_clear_warehouse, backtest_load_warehouse_bars, backtest_match_prop_firms, backtest_prop_firm_presets, backtest_run_stress_test, backtest_save_warehouse_bars, backtest_sync_mt5_history, backtest_warehouse_stats, BacktestWarehouseState};
-use handlers::backtest_loop_handler::{backtest_loop_cancel, backtest_loop_propose_strategy, BacktestLoopRuntimeState};
-use handlers::bridge_handler::{
-    connect_mt5_account, delete_mt5_credentials, disconnect_mt5_account, fetch_economic_calendar,
-    fetch_mt5_history, get_autostart_enabled, get_bridge_telemetry, get_mt5_symbols, get_risk_guards,
-    install_mt5_ea, minimize_mt5_window, ping_mt5_bridge, search_mt5_symbols, set_autostart_enabled,
-    show_mt5_window, subscribe_mt5_stream, update_risk_guards,
+use domain::{bridge_protocol::EaInboundMsg, market::RiskGuardConfig};
+use handlers::{
+    agent_handler::{clear_ai_chart_plan, clear_ghost_setup, emit_test_trigger, get_agent_telemetry, get_latest_snapshot, get_market_context, propose_ghost_setup, submit_chart_snapshot, submit_script_validation, update_agent_config},
+    alert_handler::{clear_alert_logs, delete_price_alert, dispatch_fired_alerts, load_price_alerts, test_desktop_alert, toggle_price_alert, upsert_price_alert, AlertEngineState},
+    backtest_handler::{backtest_clear_warehouse, backtest_load_warehouse_bars, backtest_match_prop_firms, backtest_prop_firm_presets, backtest_run_stress_test, backtest_save_warehouse_bars, backtest_sync_mt5_history, backtest_warehouse_stats, BacktestWarehouseState},
+    backtest_loop_handler::{backtest_loop_cancel, backtest_loop_propose_strategy, BacktestLoopRuntimeState},
+    bridge_handler::{connect_mt5_account, delete_mt5_credentials, disconnect_mt5_account, fetch_economic_calendar, fetch_mt5_history, get_autostart_enabled, get_bridge_telemetry, get_mt5_symbols, get_risk_guards, install_mt5_ea, minimize_mt5_window, ping_mt5_bridge, search_mt5_symbols, set_autostart_enabled, show_mt5_window, subscribe_mt5_stream, update_risk_guards},
+    chat_handler::{cancel_ai_chat_stream, delete_ai_api_key, get_ai_chat_settings, save_ai_api_key, save_ai_chat_config, send_ai_chat_message, submit_ai_chat_question_answer, test_ai_connection, ChatRuntimeState},
+    data_source_handler::{delete_data_source_api_key, fetch_market_history, get_brand_logo, get_data_source_settings, save_data_source_api_key, save_data_source_settings, search_market_symbols, subscribe_market_stream, test_data_source_connection, DataSourceRuntimeState},
+    order_handler::{cancel_broker_order, close_broker_position, modify_broker_position, submit_broker_order, sync_mt5_deals},
+    terminal_handler::{calculate_lot_size, detect_mt5_terminals, pick_mt5_folder, save_exported_file, scan_mt5_folder, set_close_to_tray, set_window_mode, AppState},
+    updater_handler::{check_app_update, install_app_update, open_external_url, PendingUpdateState},
+    voice_handler::{cancel_local_whisper_download, delete_local_whisper_model, download_local_whisper_model, get_local_whisper_status, VoiceDownloadState},
+    workspace_handler::{clear_symbol_drawings, delete_drawing, delete_journal_entry, insert_trade_history, load_workspace_snapshot, upsert_drawing, upsert_journal_entry},
 };
-use handlers::chat_handler::{
-    cancel_ai_chat_stream, delete_ai_api_key, get_ai_chat_settings, save_ai_api_key, save_ai_chat_config,
-    send_ai_chat_message, submit_ai_chat_question_answer, test_ai_connection, ChatRuntimeState,
-};
-use handlers::order_handler::{cancel_broker_order, close_broker_position, modify_broker_position, submit_broker_order, sync_mt5_deals};
-use handlers::terminal_handler::{calculate_lot_size, detect_mt5_terminals, pick_mt5_folder, save_exported_file, scan_mt5_folder, set_close_to_tray, set_window_mode, AppState};
-use handlers::updater_handler::{check_app_update, install_app_update, open_external_url, PendingUpdateState};
-use handlers::voice_handler::{cancel_local_whisper_download, delete_local_whisper_model, download_local_whisper_model, get_local_whisper_status, VoiceDownloadState};
-use handlers::workspace_handler::{clear_symbol_drawings, delete_drawing, delete_journal_entry, insert_trade_history, load_workspace_snapshot, upsert_drawing, upsert_journal_entry};
-use ports::repository::WorkspaceRepositoryPort;
-use ports::supervisor::TerminalSupervisorPort;
+use ports::{repository::WorkspaceRepositoryPort, supervisor::TerminalSupervisorPort};
 
 #[cfg(target_os = "linux")]
 fn has_linux_tray_host() -> bool {
@@ -125,19 +109,25 @@ pub fn run() {
                 Arc::new(move || sup_disc.mark_disconnected(Some("EA stream disconnected".into()))),
             );
 
+            let data_rt = Arc::new(DataApiRuntime::new(&app_dir));
             let tap_hub = Arc::clone(&agent_hub);
             let tap_bridge = Arc::clone(&bridge);
             let tap_repo = Arc::clone(&repo);
             let tap_alerts = Arc::clone(&alert_engine);
+            let tap_data_rt = Arc::clone(&data_rt);
             let tap_app = app.handle().clone();
             bridge.set_inbound_tap(Arc::new(move |msg| match msg {
                 EaInboundMsg::Hello { .. } => {
-                    let (sym, _) = tap_hub.active_stream();
-                    spawn_mtf_prewarm(Arc::clone(&tap_hub), Arc::clone(&tap_bridge), sym);
+                    if tap_data_rt.config().active_source == domain::data_source::DataSourceKind::Mt5 {
+                        let (sym, _) = tap_hub.active_stream();
+                        spawn_mtf_prewarm(Arc::clone(&tap_hub), Arc::clone(&tap_bridge), sym);
+                    }
                 }
                 EaInboundMsg::Tick { symbol, bid, ask, spread_pips, ts_ms, bar } => {
-                    tap_hub.record_tick(symbol, *bid, *ask, *spread_pips, *ts_ms, bar);
-                    dispatch_fired_alerts(&tap_app, &tap_alerts, symbol, *bid, bar.time);
+                    if tap_data_rt.config().active_source == domain::data_source::DataSourceKind::Mt5 {
+                        tap_hub.record_tick(symbol, *bid, *ask, *spread_pips, *ts_ms, bar);
+                        dispatch_fired_alerts(&tap_app, &tap_alerts, symbol, *bid, bar.time);
+                    }
                 }
                 EaInboundMsg::AccountState { account } => tap_hub.record_account(account.clone()),
                 EaInboundMsg::PositionsSnapshot { positions } => tap_hub.record_positions(positions.clone()),
@@ -170,10 +160,13 @@ pub fn run() {
             std::thread::spawn(move || bg_autostart.refresh_if_registered());
             let warehouse = Arc::new(SqliteBarWarehouse::open(&app_dir.join("bars_warehouse.db")).or_else(|_| SqliteBarWarehouse::open_in_memory()).expect("failed to initialize Tavi bar warehouse"));
             let voice_base_url = spawn_whisper_model_server(app_dir.clone());
+            let credentials: Arc<dyn ports::secrets::CredentialStorePort> = Arc::new(WindowsCredentialStore);
+            data_rt.spawn_poller(app.handle().clone(), Arc::clone(&credentials), Arc::clone(&agent_hub), Arc::clone(&alert_engine));
+            app.manage(DataSourceRuntimeState(data_rt));
             app.manage(BacktestWarehouseState(warehouse));
             app.manage(BacktestLoopRuntimeState::default());
             app.manage(AppState {
-                app_dir, supervisor, repo, credentials: Arc::new(WindowsCredentialStore), autostart,
+                app_dir, supervisor, repo, credentials, autostart,
                 bridge, agent_hub, risk_guards: Mutex::new(RiskGuardConfig::default()), close_to_tray: AtomicBool::new(true),
             });
             app.manage(PendingUpdateState::default()); app.manage(AlertEngineState(alert_engine));
@@ -226,6 +219,8 @@ pub fn run() {
             clear_ai_chart_plan, submit_chart_snapshot, submit_script_validation, get_latest_snapshot, emit_test_trigger,
             get_ai_chat_settings, save_ai_chat_config, save_ai_api_key, delete_ai_api_key,
             test_ai_connection, send_ai_chat_message, submit_ai_chat_question_answer, cancel_ai_chat_stream,
+            get_data_source_settings, save_data_source_settings, save_data_source_api_key, delete_data_source_api_key,
+            test_data_source_connection, fetch_market_history, subscribe_market_stream, search_market_symbols, get_brand_logo,
             get_local_whisper_status, download_local_whisper_model, cancel_local_whisper_download, delete_local_whisper_model,
             backtest_warehouse_stats, backtest_load_warehouse_bars, backtest_save_warehouse_bars, backtest_clear_warehouse,
             backtest_sync_mt5_history, backtest_prop_firm_presets, backtest_run_stress_test, backtest_match_prop_firms,

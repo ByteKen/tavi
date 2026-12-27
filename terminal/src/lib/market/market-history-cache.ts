@@ -1,4 +1,5 @@
 import { getSymbolSpec } from '@/constants/symbols';
+import { dataSourceClient } from '@/lib/bridge/data-source-client';
 import { mt5Client } from '@/lib/bridge/mt5-client';
 import {
   buildMarketDataset,
@@ -132,7 +133,7 @@ export async function loadMoreMarketHistory(
   try {
     const plan = resolveFetchPlan(tf);
     const reqCount = Math.min(10_000, Math.max(pageSize, pageSize * plan.ratio));
-    const rawOlder = await mt5Client.fetchHistory(symbol, plan.wireTf, reqCount, beforeTime);
+    const rawOlder = await dataSourceClient.fetchHistory(symbol, plan.wireTf, reqCount, beforeTime);
     const older = plan.isResampled ? resampleBars(rawOlder, tf) : rawOlder;
     const latest = datasetCache.get(key);
     // Abort silently if cache was cleared while request was in flight

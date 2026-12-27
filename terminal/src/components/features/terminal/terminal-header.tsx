@@ -2,10 +2,12 @@ import { Search, Share2 } from 'lucide-react';
 import { AlertsHeaderButton } from '@/components/features/alerts/alerts-header-button';
 import { ReplayHeaderButton } from '@/components/features/replay/replay-header-button';
 import { handleTitlebarMouseDown, MacTrafficLights, WindowControls } from '@/components/shared/window-controls';
+import { HeaderTooltip } from '@/components/ui/header-tooltip';
 import { StatusDot } from '@/components/ui/status-dot';
 import { TaviMark } from '@/components/ui/tavi-mark';
 import { formatShortcut } from '@/lib/platform';
 import { cn } from '@/lib/utils';
+import { useDataSourceStore, resolveHeaderSourceBadge } from '@/stores/data-source-state';
 import { useShareStore } from '@/stores/share-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { IndicatorsHeaderButton } from './indicators-header-button';
@@ -17,7 +19,11 @@ export function TerminalHeader() {
   const bridge = useWorkspaceStore((s) => s.bridge);
   const setTimeframe = useWorkspaceStore((s) => s.setTimeframe);
   const setConnectModalOpen = useWorkspaceStore((s) => s.setConnectModalOpen);
+  const openSettingsModal = useWorkspaceStore((s) => s.openSettingsModal);
   const setCommandPaletteOpen = useWorkspaceStore((s) => s.setCommandPaletteOpen);
+  const dataConfig = useDataSourceStore((s) => s.config);
+  const dataStatus = useDataSourceStore((s) => s.status);
+  const sourceBadge = resolveHeaderSourceBadge(dataConfig, dataStatus, bridge);
 
   return (
     <header
@@ -45,15 +51,18 @@ export function TerminalHeader() {
       </div>
 
       <div className="flex h-full shrink-0 items-center gap-1">
-        <button
-          type="button"
-          onClick={() => useShareStore.getState().openShare({ tab: 'chart' })}
-          title="Share Studio: Chart snapshots, portable drawings & Monthly Performance card"
-          className="inline-flex h-[30px] items-center gap-1.5 rounded-[6px] border border-transparent px-2.5 text-[11.5px] font-medium text-ink-secondary transition-colors duration-150 hover:bg-hover/80 hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer whitespace-nowrap"
-        >
-          <Share2 className="h-3.5 w-3.5 text-ink-muted" />
-          <span className="hidden 2xl:inline">Share</span>
-        </button>
+        <div className="group/tip relative shrink-0" onMouseDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => useShareStore.getState().openShare({ tab: 'chart' })}
+            aria-label="Share Studio: Chart snapshots, portable drawings and performance card"
+            className="inline-flex h-[30px] items-center gap-1.5 rounded-[6px] border border-transparent px-2.5 text-[11.5px] font-medium text-ink-secondary transition-colors duration-150 hover:bg-hover/80 hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer whitespace-nowrap"
+          >
+            <Share2 className="h-3.5 w-3.5 text-ink-muted" />
+            <span className="hidden 2xl:inline">Share</span>
+          </button>
+          <HeaderTooltip text="Share Studio: snapshots & drawings" />
+        </div>
         <AlertsHeaderButton />
 
         <Divider />
@@ -73,63 +82,35 @@ export function TerminalHeader() {
 
         <HeaderClockView />
 
-        {(() => {
-          const brokerOffline = bridge.connected && Boolean(bridge.supervisorError?.startsWith('Broker offline:'));
-          return (
-            <button
-              type="button"
-              onClick={() => setConnectModalOpen(true)}
-              title={
-                bridge.supervisorError ??
-                (bridge.connected
-                  ? `Connected to ${bridge.accountLabel} (${bridge.serverName}) - Click to switch account`
-                  : 'Configure managed MT5 account & multi-account switcher')
-              }
-              className={cn(
-                'flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2.5 font-num text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
-                bridge.supervisorState === 'ERROR'
-                  ? 'border-bear/70 bg-bear/14 text-bear-bright'
-                  : brokerOffline
-                    ? 'border-amber-500/60 bg-amber-500/12 text-amber-300'
-                    : 'border-line/90 bg-elevated text-ink ring-1 ring-inset ring-white/[0.05] hover:border-line-focus hover:bg-hover',
-              )}
-            >
-              <StatusDot
-                tone={
-                  bridge.supervisorState === 'ERROR'
-                    ? 'bear'
-                    : brokerOffline
-                      ? 'warn'
-                      : bridge.connected
-                        ? 'bull'
-                        : 'warn'
-                }
-                pulse={(bridge.connected && !brokerOffline) || bridge.supervisorState === 'WAITING_HANDSHAKE' || bridge.supervisorState === 'UPDATING'}
-              />
-              <span>
-                {brokerOffline
-                  ? 'BROKER OFFLINE'
-                  : bridge.connected
-                    ? 'MT5 LIVE'
-                    : bridge.supervisorState === 'ERROR'
-                      ? 'MT5 AUTH ERR'
-                      : bridge.supervisorState === 'UPDATING'
-                        ? 'MT5 UPDATING'
-                        : bridge.supervisorState === 'WAITING_HANDSHAKE'
-                          ? 'MT5 BOOTING'
-                          : bridge.supervisorState === 'RECONNECTING'
-                            ? 'MT5 RETRY'
-                            : 'CONNECT MT5'}
-              </span>
-              {bridge.connected && !brokerOffline && (
-                <>
-                  <span className="text-ink-muted">·</span>
-                  <span className="text-ink-secondary">{bridge.rttMs.toFixed(1)}ms</span>
-                </>
-              )}
-            </button>
-          );
-        })()}
+        <div className="group/tip relative shrink-0" onMouseDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => (dataConfig.activeSource === 'mt5' ? setConnectModalOpen(true) : openSettingsModal('data-sources'))}
+            aria-label={sourceBadge.title}
+            className={cn(
+              'flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2.5 font-num text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
+              sourceBadge.tone === 'bear'
+                ? 'border-bear/70 bg-bear/14 text-bear-bright'
+                : sourceBadge.tone === 'warn' && dataConfig.activeSource === 'mt5' && bridge.connected
+                  ? 'border-amber-500/60 bg-amber-500/12 text-amber-300'
+                  : 'border-line/90 bg-elevated text-ink ring-1 ring-inset ring-white/[0.05] hover:border-line-focus hover:bg-hover',
+            )}
+          >
+            <StatusDot tone={sourceBadge.tone} pulse={sourceBadge.pulse} />
+            <span>{sourceBadge.label}</span>
+            {sourceBadge.suffix && (
+              <>
+                <span className="text-ink-muted">·</span>
+                <span className="text-ink-secondary">{sourceBadge.suffix}</span>
+              </>
+            )}
+          </button>
+          <HeaderTooltip
+            text={sourceBadge.title}
+            tone={sourceBadge.tone === 'bear' ? 'bear' : 'default'}
+            multiline
+          />
+        </div>
 
         <WindowControls />
       </div>

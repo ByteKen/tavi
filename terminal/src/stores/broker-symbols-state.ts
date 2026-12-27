@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { clearLiveBrokerSpecs, registerLiveBrokerSpecs } from '@/constants/symbols';
 import { brokerInfoToSymbolSpec, resolveAliasToRaw } from '@/lib/market/broker-symbols';
+import { useDataSourceStore } from './data-source-state';
 import { useWatchlistStore } from './watchlist-state';
 import { useWorkspaceStore } from './workspace-state';
 import type { BrokerSymbolInfo, BrokerSymbolsCatalog } from '@/lib/bridge/mt5-mappers';
@@ -67,6 +68,8 @@ export function ingestBrokerSymbolsCatalog(catalog: BrokerSymbolsCatalog | null 
   if (!hasSymbols && !hasAliases) return;
 
   useBrokerSymbolsStore.getState().applyCatalog(catalog);
+  // Never let a background MT5 snapshot overwrite API-mode watchlist or chart symbol
+  if (useDataSourceStore.getState().config.activeSource !== 'mt5') return;
 
   const mwNames = (catalog.symbols ?? []).filter((s) => s.selected).map((s) => s.name);
   const aliases = catalog.aliases ?? {};
