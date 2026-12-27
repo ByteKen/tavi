@@ -1,10 +1,21 @@
+import { useEffect, useState } from 'react';
 import { Activity, ArrowRight, Code2, Crosshair, Layers, MessageSquare } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { TaviMark } from '@/components/ui/tavi-mark';
 import { formatThreadRelativeTime } from '@/lib/chat/chat-threads-storage';
 import { CHAT_QUICK_PROMPTS } from '@/lib/chat/chat.types';
 import type { ReactNode } from 'react';
 import type { ChatThread } from '@/lib/chat/chat-threads-storage';
+
+const HERO_HEADLINES = [
+  'What are we analyzing today?',
+  'Where is liquidity resting?',
+  'Ready to map key levels?',
+  'Need a second look at structure?',
+  'Want to test a strategy idea?',
+] as const;
+
+const HEADLINE_INTERVAL_MS = 4200;
 
 interface ChatEmptyHeroProps {
   symbol: string;
@@ -37,7 +48,19 @@ export function ChatEmptyHero({
   onResumeLatest,
 }: ChatEmptyHeroProps) {
   const reducedMotion = useReducedMotion();
+  const [headlineIdx, setHeadlineIdx] = useState(0);
   const latestRel = latestThread ? formatThreadRelativeTime(latestThread.updatedAtUtc) : '';
+
+  useEffect(() => {
+    if (reducedMotion) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      setHeadlineIdx((prev) => (prev + 1) % HERO_HEADLINES.length);
+    }, HEADLINE_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [reducedMotion]);
+
+  const activeHeadline = HERO_HEADLINES[headlineIdx];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-4 pb-4 pt-8">
@@ -49,8 +72,19 @@ export function ChatEmptyHero({
           className="flex flex-col items-center text-center"
         >
           <TaviMark className="h-7 w-7 opacity-95" />
-          <h2 className="mt-3 m-0 text-[19px] font-semibold tracking-[-0.025em] text-white">
-            What are we analyzing?
+          <h2 className="mt-3 m-0 flex h-[28px] items-center justify-center overflow-hidden text-[19px] font-semibold tracking-[-0.025em] text-white">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={activeHeadline}
+                initial={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 7, filter: 'blur(4px)' }}
+                animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: -7, filter: 'blur(4px)' }}
+                transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+                className="inline-block whitespace-nowrap"
+              >
+                {activeHeadline}
+              </motion.span>
+            </AnimatePresence>
           </h2>
           <span className="mt-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 font-num text-[11px] text-ink-muted">
             {symbol} · {timeframe}

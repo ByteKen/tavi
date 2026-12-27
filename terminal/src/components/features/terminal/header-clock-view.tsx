@@ -67,10 +67,10 @@ export function HeaderClockView() {
         aria-expanded={open}
         title={readout.tooltip}
         className={cn(
-          'flex h-[30px] items-center gap-1.5 rounded-[4px] border px-2.5 font-num text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
+          'flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2 font-num text-[11px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
           open
-            ? 'border-line-focus bg-hover text-ink'
-            : 'border-line bg-surface-deep text-ink hover:border-line-focus hover:bg-elevated',
+            ? 'border-line-focus bg-active text-ink ring-1 ring-inset ring-white/[0.06]'
+            : 'border-transparent text-ink-secondary hover:bg-hover/80 hover:text-ink',
         )}
       >
         <Clock className="h-3 w-3 shrink-0 text-ink-muted" />
@@ -83,9 +83,9 @@ export function HeaderClockView() {
         <div
           role="menu"
           aria-label="Chart timezone"
-          className="absolute right-0 top-[35px] z-50 w-56 overflow-hidden rounded-[6px] border border-line-focus bg-elevated py-1 shadow-[0_14px_34px_rgba(0,0,0,0.86)]"
+          className="absolute right-0 top-[35px] z-50 w-56 overflow-hidden rounded-[8px] border border-line-focus bg-elevated p-1 shadow-[0_14px_34px_rgba(0,0,0,0.86)]"
         >
-          <div className="px-2.5 py-1 text-[9.5px] font-medium uppercase tracking-[0.07em] text-ink-muted">
+          <div className="px-2 py-1 text-[9.5px] font-medium uppercase tracking-[0.07em] text-ink-muted">
             Display Timezone
           </div>
           {CHART_TIMEZONE_OPTIONS.map((opt) => {
@@ -102,7 +102,7 @@ export function HeaderClockView() {
                   setOpen(false);
                 }}
                 className={cn(
-                  'flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] transition-colors cursor-pointer',
+                  'flex w-full items-center justify-between gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11px] transition-colors cursor-pointer',
                   active ? 'bg-active text-ink' : 'text-ink-secondary hover:bg-hover hover:text-ink',
                 )}
               >

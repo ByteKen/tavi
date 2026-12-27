@@ -44,26 +44,29 @@ export function TerminalHeader() {
         <ReplayHeaderButton />
       </div>
 
-      <div className="flex h-full shrink-0 items-center gap-1.5">
+      <div className="flex h-full shrink-0 items-center gap-1">
         <button
           type="button"
           onClick={() => useShareStore.getState().openShare({ tab: 'chart' })}
-          title="Share Studio — Chart snapshots, portable drawings & Monthly Performance card"
-          className="inline-flex h-[30px] items-center gap-1.5 rounded-[4px] border border-line bg-surface-deep px-2.5 text-[11.5px] font-medium text-ink-secondary transition-colors hover:border-line-focus hover:bg-elevated hover:text-ink cursor-pointer whitespace-nowrap"
+          title="Share Studio: Chart snapshots, portable drawings & Monthly Performance card"
+          className="inline-flex h-[30px] items-center gap-1.5 rounded-[6px] border border-transparent px-2.5 text-[11.5px] font-medium text-ink-secondary transition-colors duration-150 hover:bg-hover/80 hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer whitespace-nowrap"
         >
-          <Share2 className="h-3.5 w-3.5" />
+          <Share2 className="h-3.5 w-3.5 text-ink-muted" />
           <span className="hidden 2xl:inline">Share</span>
         </button>
         <AlertsHeaderButton />
+
+        <Divider />
+
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
           aria-label={`Search symbols and actions (${formatShortcut('Ctrl+K')})`}
-          className="flex h-[30px] items-center gap-2 rounded-[4px] border border-line bg-surface-deep px-3 text-ink-muted transition-colors hover:border-line-focus hover:text-ink-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer"
+          className="flex h-[30px] items-center gap-2 rounded-[6px] border border-line/85 bg-surface-deep/90 px-2.5 text-ink-muted transition-colors duration-150 hover:border-line-focus hover:bg-elevated/70 hover:text-ink-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer"
         >
           <Search className="h-3.5 w-3.5" />
           <span className="hidden xl:inline text-[11.5px]">Search symbols, actions…</span>
-          <span className="flex items-center gap-0.5 rounded-[3px] border border-line bg-elevated px-1.5 font-num text-[10px] text-ink-secondary">
+          <span className="flex items-center gap-0.5 rounded-[4px] border border-line bg-elevated px-1.5 py-[1px] font-num text-[10px] text-ink-secondary">
             {formatShortcut('Ctrl+K')}
           </span>
         </button>
@@ -79,16 +82,16 @@ export function TerminalHeader() {
               title={
                 bridge.supervisorError ??
                 (bridge.connected
-                  ? `Connected to ${bridge.accountLabel} (${bridge.serverName}) — Click to switch account`
+                  ? `Connected to ${bridge.accountLabel} (${bridge.serverName}) - Click to switch account`
                   : 'Configure managed MT5 account & multi-account switcher')
               }
               className={cn(
-                'flex h-[30px] items-center gap-1.5 rounded-[4px] border px-2.5 font-num text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
+                'flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2.5 font-num text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
                 bridge.supervisorState === 'ERROR'
                   ? 'border-bear/70 bg-bear/14 text-bear-bright'
                   : brokerOffline
                     ? 'border-amber-500/60 bg-amber-500/12 text-amber-300'
-                    : 'border-line bg-elevated text-ink hover:border-line-focus hover:bg-hover',
+                    : 'border-line/90 bg-elevated text-ink ring-1 ring-inset ring-white/[0.05] hover:border-line-focus hover:bg-hover',
               )}
             >
               <StatusDot

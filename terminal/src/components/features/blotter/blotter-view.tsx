@@ -122,7 +122,7 @@ export function BlotterView() {
 
         <div className="flex shrink-0 items-center gap-2.5 font-num text-[10.5px] whitespace-nowrap">
           {replayActive && (
-            <span className="rounded-[3px] border border-amber-500/55 bg-amber-500/14 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-amber-300">
+            <span className="rounded-[5px] border border-amber-500/55 bg-amber-500/14 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-amber-300">
               REPLAY SIM
             </span>
           )}
@@ -141,7 +141,7 @@ export function BlotterView() {
             onClick={toggleBlotter}
             aria-label={open ? 'Collapse blotter' : 'Expand blotter'}
             aria-expanded={open}
-            className="flex h-6 w-6 items-center justify-center rounded-[4px] text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"
+            className="flex h-6 w-6 items-center justify-center rounded-[6px] text-ink-muted transition-colors duration-150 hover:bg-hover/85 hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"
           >
             {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
           </button>
@@ -166,7 +166,7 @@ export function BlotterView() {
                 realizedDayPnl={realizedDayPnl}
                 maxDd={maxDd}
               />
-              <div className="min-w-0 flex-1 overflow-auto rounded-[6px] border border-line bg-surface">
+              <div className="min-w-0 flex-1 overflow-auto rounded-[8px] border border-line bg-surface">
                 <PositionsTableView
                   positions={positions}
                   activeSymbol={symbol}

@@ -55,7 +55,7 @@ export function ChartTabsBar() {
   const canClose = tabs.length > 1;
 
   return (
-    <div className="flex h-[38px] w-full shrink-0 select-none items-stretch border-b border-line bg-surface">
+    <div className="flex h-[34px] w-full shrink-0 select-none items-stretch border-b border-line bg-surface">
       <div
         ref={stripRef}
         role="tablist"
@@ -71,7 +71,7 @@ export function ChartTabsBar() {
               role="tab"
               aria-selected={active}
               tabIndex={active ? 0 : -1}
-              title={`${tab.symbol} (${tab.timeframe}) — Double-click to change symbol`}
+              title={`${tab.symbol} (${tab.timeframe}) - Double-click to change symbol`}
               onClick={() => activateTab(tab.id)}
               onDoubleClick={(e) => openReplacePopover(tab.id, tab.symbol, e.currentTarget)}
               onAuxClick={(e) => {
@@ -87,10 +87,10 @@ export function ChartTabsBar() {
                 }
               }}
               className={cn(
-                'group relative flex h-full shrink-0 items-center gap-1.5 border-r border-line px-2.5 text-[11.5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-line-focus cursor-pointer',
+                'group relative flex h-full shrink-0 items-center gap-1.5 border-r border-line/55 px-2.5 text-[11.5px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-line-focus cursor-pointer',
                 active
                   ? 'bg-surface-deep text-ink font-medium'
-                  : 'bg-surface text-ink-secondary hover:bg-elevated/60 hover:text-ink',
+                  : 'bg-surface text-ink-secondary hover:bg-hover/55 hover:text-ink',
               )}
             >
               <SymbolIcon symbol={tab.symbol} size="xs" />
@@ -106,7 +106,7 @@ export function ChartTabsBar() {
                     closeTab(tab.id);
                   }}
                   className={cn(
-                    'ml-0.5 flex h-4 w-4 items-center justify-center rounded-[3px] text-ink-muted transition-all hover:bg-hover hover:text-ink cursor-pointer',
+                    'ml-0.5 flex h-4 w-4 items-center justify-center rounded-[4px] text-ink-muted transition-all hover:bg-hover hover:text-ink cursor-pointer',
                     active ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-100',
                   )}
                 >
@@ -117,7 +117,7 @@ export function ChartTabsBar() {
               {active && (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] bg-accent"
+                  className="pointer-events-none absolute inset-x-2 bottom-0 h-[1.5px] rounded-full bg-accent"
                 />
               )}
             </div>
@@ -130,8 +130,8 @@ export function ChartTabsBar() {
           aria-label="Add symbol tab"
           title="Open another symbol in a new tab"
           className={cn(
-            'flex h-full w-[36px] shrink-0 items-center justify-center text-ink-muted transition-colors hover:bg-elevated/70 hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-line-focus cursor-pointer',
-            popover?.mode === 'add' && 'bg-elevated text-ink',
+            'mx-1 flex h-[26px] w-[26px] shrink-0 self-center items-center justify-center rounded-[6px] text-ink-muted transition-colors duration-150 hover:bg-hover/80 hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
+            popover?.mode === 'add' && 'bg-active text-ink ring-1 ring-inset ring-white/[0.06]',
           )}
         >
           <Plus className="h-3.5 w-3.5" />

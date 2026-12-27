@@ -30,7 +30,6 @@ export interface PersistedWorkspacePrefs {
   showEma: boolean;
   showVwap: boolean;
   showVolume: boolean;
-  ghostSetupVisible: boolean;
   magnetSnap: boolean;
   drawingsLocked: boolean;
   drawingsVisible: boolean;
@@ -56,7 +55,6 @@ export function sanitizeWorkspacePrefs(raw: unknown): Partial<PersistedWorkspace
   if (typeof obj.showEma === 'boolean') out.showEma = obj.showEma;
   if (typeof obj.showVwap === 'boolean') out.showVwap = obj.showVwap;
   if (typeof obj.showVolume === 'boolean') out.showVolume = obj.showVolume;
-  if (typeof obj.ghostSetupVisible === 'boolean') out.ghostSetupVisible = obj.ghostSetupVisible;
   if (typeof obj.magnetSnap === 'boolean') out.magnetSnap = obj.magnetSnap;
   if (typeof obj.drawingsLocked === 'boolean') out.drawingsLocked = obj.drawingsLocked;
   if (typeof obj.drawingsVisible === 'boolean') out.drawingsVisible = obj.drawingsVisible;

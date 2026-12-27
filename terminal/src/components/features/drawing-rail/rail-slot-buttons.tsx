@@ -5,7 +5,7 @@ import type { DrawingToolId } from '@/lib/market/market.types';
 
 export function RailTooltip({ label, shortcut }: { label: string; shortcut?: string }) {
   return (
-    <span className="pointer-events-none absolute left-[48px] z-40 hidden items-center gap-2 rounded-[4px] border border-line bg-elevated px-2.5 py-1 text-[11.5px] font-medium text-ink shadow-lg whitespace-nowrap group-hover/slot:flex group-focus-within/slot:flex group-hover/btn:flex group-focus-visible/btn:flex">
+    <span className="pointer-events-none absolute left-[48px] z-40 hidden items-center gap-2 rounded-[6px] border border-line/90 bg-elevated/95 px-2.5 py-1 text-[11.5px] font-medium text-ink shadow-[0_10px_28px_rgba(0,0,0,0.65)] whitespace-nowrap group-hover/slot:flex group-focus-within/slot:flex group-hover/btn:flex group-focus-visible/btn:flex">
       <span>{label}</span>
       {shortcut && <span className="font-num text-[10.5px] text-ink-muted">{shortcut}</span>}
     </span>
@@ -24,8 +24,10 @@ export function RailIconBtn({
       aria-label={label}
       aria-pressed={active}
       className={cn(
-        'group/btn relative flex h-[36px] w-[36px] items-center justify-center rounded-[5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
-        active ? 'bg-active text-accent-bright' : 'text-ink-secondary hover:bg-hover hover:text-ink',
+        'group/btn relative flex h-[36px] w-[36px] items-center justify-center rounded-[6px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
+        active
+          ? 'bg-active text-accent-bright ring-1 ring-inset ring-white/[0.08]'
+          : 'text-ink-secondary hover:bg-hover/85 hover:text-ink',
       )}
     >
       {children}
@@ -67,8 +69,10 @@ export function RailToolSlot({
         aria-label={label}
         aria-pressed={active}
         className={cn(
-          'relative flex h-[36px] w-[36px] items-center justify-center rounded-[5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
-          active || isOpen ? 'bg-active text-accent-bright' : 'text-ink-secondary hover:bg-hover hover:text-ink',
+          'relative flex h-[36px] w-[36px] items-center justify-center rounded-[6px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
+          active || isOpen
+            ? 'bg-active text-accent-bright ring-1 ring-inset ring-white/[0.08]'
+            : 'text-ink-secondary hover:bg-hover/85 hover:text-ink',
         )}
       >
         <TvToolIcon id={toolId} className="h-[20px] w-[20px]" />

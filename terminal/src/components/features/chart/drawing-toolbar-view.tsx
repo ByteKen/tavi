@@ -64,7 +64,7 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
       transition={{ duration: 0.14 }}
       data-text-editor-keep="true"
       onPointerDown={(e) => e.stopPropagation()}
-      className="pointer-events-auto absolute bottom-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-[7px] border border-line bg-elevated/95 px-2.5 py-1.5 shadow-[0_14px_36px_rgba(0,0,0,0.88)] backdrop-blur-md"
+      className="pointer-events-auto absolute bottom-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-[8px] border border-line bg-elevated/95 px-2.5 py-1.5 ring-1 ring-inset ring-white/[0.05] shadow-[0_14px_36px_rgba(0,0,0,0.88)] backdrop-blur-md"
     >
       {family === 'emoji' && <EmojiToolbarControls drawing={drawing} />}
       {family === 'text' && <TextToolbarControls drawing={drawing} />}
@@ -77,13 +77,13 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
               type="button"
               title={positionPlan.summary}
               onClick={() => loadTicketPreset(positionPlan.preset)}
-              className="inline-flex h-[30px] items-center gap-1.5 rounded-[4px] bg-white px-2.5 text-[11px] font-semibold text-black hover:bg-neutral-200 cursor-pointer whitespace-nowrap"
+              className="inline-flex h-[30px] items-center gap-1.5 rounded-[6px] bg-white px-2.5 text-[11px] font-semibold text-black transition-colors hover:bg-neutral-200 cursor-pointer whitespace-nowrap"
             >
               <span>To Execution</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           )}
-          <div className="flex items-center gap-0.5 rounded-[4px] border border-line bg-surface-deep p-0.5" title="Snap TP to R:R ratio">
+          <div className="flex items-center gap-0.5 rounded-[6px] border border-line bg-surface-deep p-0.5" title="Snap TP to R:R ratio">
             {POSITION_RR_PRESETS.filter((r) => r >= 1 && r <= 3).map((rr) => {
               const curRisk = drawing.slPrice !== undefined ? Math.abs(drawing.p1.price - drawing.slPrice) : 0;
               const curReward = drawing.tpPrice !== undefined ? Math.abs(drawing.tpPrice - drawing.p1.price) : 0;
@@ -100,7 +100,7 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
                     }
                   }}
                   className={cn(
-                    'h-[24px] rounded-[3px] px-1.5 font-num text-[10px] font-medium transition-colors cursor-pointer',
+                    'h-[24px] rounded-[4px] px-1.5 font-num text-[10px] font-medium transition-colors cursor-pointer',
                     active ? 'bg-white text-black font-semibold' : 'text-ink-secondary hover:bg-hover hover:text-ink',
                   )}
                 >
@@ -124,14 +124,14 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
             placeholder="Label…"
             aria-label="Drawing label"
             onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
-            className="h-[30px] w-28 rounded-[4px] border border-line bg-elevated px-2 font-num text-[11px] text-ink placeholder:text-ink-muted outline-none focus:border-line-focus"
+            className="h-[30px] w-28 rounded-[6px] border border-line bg-elevated px-2 font-num text-[11px] text-ink placeholder:text-ink-muted outline-none focus:border-line-focus"
           />
           {isEditableLabelKind(drawing.kind) && (
             <button
               type="button"
               title="Edit text directly on chart (or double-click)"
               onClick={() => startEditingText(drawing.id)}
-              className="flex h-[30px] w-[30px] items-center justify-center rounded-[4px] border border-line bg-elevated text-ink-secondary hover:border-line-focus hover:text-white cursor-pointer"
+              className="flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border border-line bg-elevated text-ink-secondary transition-colors hover:border-line-focus hover:text-white cursor-pointer"
             >
               <Type className="h-3.5 w-3.5" />
             </button>
@@ -156,7 +156,7 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
             }
           }}
           className={cn(
-            'flex h-[30px] w-[30px] items-center justify-center rounded-[4px] border transition-colors cursor-pointer',
+            'flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border transition-colors cursor-pointer',
             drawing.extendRight
               ? 'border-white bg-white text-black'
               : 'border-line bg-elevated text-ink-secondary hover:text-ink',
@@ -172,7 +172,7 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
         title="Drawing settings (or double-click)"
         aria-label="Drawing settings"
         onClick={() => openSettings(drawing.id)}
-        className="flex h-[30px] w-[30px] items-center justify-center rounded-[4px] border border-line bg-elevated text-ink-secondary transition-colors hover:border-line-focus hover:text-white cursor-pointer"
+        className="flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border border-line bg-elevated text-ink-secondary transition-colors hover:border-line-focus hover:text-white cursor-pointer"
       >
         <Settings className="h-4 w-4" />
       </button>
@@ -184,7 +184,7 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
         type="button"
         onClick={() => updateDrawing(drawing.id, { pinnedToAgent: !drawing.pinnedToAgent }, true)}
         className={cn(
-          'inline-flex h-[30px] items-center gap-1.5 rounded-[4px] border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer',
+          'inline-flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2.5 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer',
           drawing.pinnedToAgent
             ? 'border-white bg-white text-black'
             : 'border-line bg-elevated text-ink-secondary hover:border-line-focus hover:text-ink',
@@ -200,7 +200,7 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
         title={drawing.locked ? 'Unlock (Ctrl+L)' : 'Lock (Ctrl+L)'}
         onClick={() => updateDrawing(drawing.id, { locked: !drawing.locked }, true)}
         className={cn(
-          'flex h-[30px] w-[30px] items-center justify-center rounded-[4px] border cursor-pointer',
+          'flex h-[30px] w-[30px] items-center justify-center rounded-[6px] border transition-colors cursor-pointer',
           drawing.locked
             ? 'border-white/70 bg-hover text-white'
             : 'border-transparent text-ink-secondary hover:bg-hover hover:text-ink',
@@ -214,7 +214,7 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
         type="button"
         title="Duplicate (Ctrl+D)"
         onClick={() => duplicateDrawing(drawing.id, timeframeSeconds(timeframe), spec.pipSize)}
-        className="flex h-[30px] w-[30px] items-center justify-center rounded-[4px] text-ink-secondary hover:bg-hover hover:text-ink cursor-pointer"
+        className="flex h-[30px] w-[30px] items-center justify-center rounded-[6px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink cursor-pointer"
       >
         <Copy className="h-4 w-4" />
       </button>
@@ -224,7 +224,7 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
         type="button"
         title="Delete (Del)"
         onClick={() => deleteDrawing(drawing.id)}
-        className="flex h-[30px] w-[30px] items-center justify-center rounded-[4px] text-ink-secondary hover:bg-bear/18 hover:text-bear-bright cursor-pointer"
+        className="flex h-[30px] w-[30px] items-center justify-center rounded-[6px] text-ink-secondary transition-colors hover:bg-bear/18 hover:text-bear-bright cursor-pointer"
       >
         <Trash2 className="h-4 w-4" />
       </button>

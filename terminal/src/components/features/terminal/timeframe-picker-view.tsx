@@ -82,10 +82,10 @@ export function TimeframePickerView({ timeframe, onSelect }: TimeframePickerView
         aria-label="All timeframes and custom intervals"
         title="All timeframes & custom intervals"
         className={cn(
-          'flex h-[28px] w-[22px] items-center justify-center rounded-[4px] border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
+          'flex h-[30px] w-[24px] items-center justify-center rounded-[6px] border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
           open
-            ? 'border-line-focus bg-elevated text-ink'
-            : 'border-transparent text-ink-muted hover:border-line hover:bg-elevated hover:text-ink',
+            ? 'border-line-focus bg-active text-ink ring-1 ring-inset ring-white/[0.06]'
+            : 'border-transparent text-ink-muted hover:bg-hover/80 hover:text-ink',
         )}
       >
         <ChevronDown className={cn('h-3 w-3 transition-transform', open && 'rotate-180')} />
@@ -94,14 +94,14 @@ export function TimeframePickerView({ timeframe, onSelect }: TimeframePickerView
       {open && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          className="absolute left-0 top-[35px] z-50 w-[236px] overflow-hidden rounded-[6px] border border-line-focus bg-elevated shadow-[0_14px_32px_rgba(0,0,0,0.85)]"
+          className="absolute left-0 top-[35px] z-50 w-[236px] overflow-hidden rounded-[8px] border border-line-focus bg-elevated shadow-[0_14px_32px_rgba(0,0,0,0.85)]"
         >
           <div className="border-b border-line bg-surface-deep p-1.5">
             {!addingCustom ? (
               <button
                 type="button"
                 onClick={() => { setAddingCustom(true); setCustomError(null); }}
-                className="flex w-full items-center gap-1.5 rounded-[4px] px-2 py-1.5 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink cursor-pointer"
+                className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1.5 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-hover hover:text-ink cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add custom interval…</span>
@@ -117,13 +117,13 @@ export function TimeframePickerView({ timeframe, onSelect }: TimeframePickerView
                     value={customCount}
                     onChange={(e) => { setCustomCount(e.target.value); setCustomError(null); }}
                     aria-label="Interval count"
-                    className="h-[26px] w-[58px] rounded-[3px] border border-line bg-surface-deep px-2 font-num text-[11px] text-ink outline-none focus:border-line-focus"
+                    className="h-[26px] w-[58px] rounded-[5px] border border-line bg-surface-deep px-2 font-num text-[11px] text-ink outline-none focus:border-line-focus"
                   />
                   <select
                     value={customUnit}
                     onChange={(e) => { setCustomUnit(e.target.value as TimeframeUnit); setCustomError(null); }}
                     aria-label="Interval unit"
-                    className="h-[26px] flex-1 rounded-[3px] border border-line bg-surface-deep px-1.5 text-[11px] text-ink outline-none focus:border-line-focus"
+                    className="h-[26px] flex-1 rounded-[5px] border border-line bg-surface-deep px-1.5 text-[11px] text-ink outline-none focus:border-line-focus"
                   >
                     {UNIT_OPTIONS.map((u) => (
                       <option key={u.value} value={u.value}>{u.label}</option>
@@ -131,7 +131,7 @@ export function TimeframePickerView({ timeframe, onSelect }: TimeframePickerView
                   </select>
                   <button
                     type="submit"
-                    className="h-[26px] rounded-[3px] bg-white px-2 text-[10.5px] font-semibold text-black hover:bg-neutral-200 cursor-pointer"
+                    className="h-[26px] rounded-[5px] bg-white px-2 text-[10.5px] font-semibold text-black hover:bg-neutral-200 cursor-pointer"
                   >
                     Add
                   </button>
@@ -170,8 +170,8 @@ function InlineTfButton({ tf, active, temporary, onClick }: { tf: Timeframe; act
       type="button"
       onClick={onClick}
       className={cn(
-        'relative flex h-[30px] items-center rounded-[4px] px-2 font-num text-[12px] font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
-        temporary ? 'bg-hover/80 text-accent-bright' : active ? 'text-accent-bright' : 'text-ink-secondary hover:bg-hover/60 hover:text-ink',
+        'relative flex h-[30px] items-center rounded-[6px] px-2 font-num text-[12px] font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
+        temporary ? 'bg-hover/80 text-accent-bright' : active ? 'text-accent-bright' : 'text-ink-secondary hover:bg-hover/70 hover:text-ink',
       )}
     >
       {tf}
@@ -202,7 +202,7 @@ function IntervalRow({ label, active, starred, onSelect, onStar, onDelete }: {
   label: string; active: boolean; starred: boolean; onSelect: () => void; onStar: () => void; onDelete?: () => void;
 }) {
   return (
-    <div className={cn('group flex items-center rounded-[4px] pr-1 transition-colors', active ? 'bg-hover text-ink' : 'text-ink-secondary hover:bg-hover/60 hover:text-ink')}>
+    <div className={cn('group flex items-center rounded-[5px] pr-1 transition-colors', active ? 'bg-hover text-ink' : 'text-ink-secondary hover:bg-hover/60 hover:text-ink')}>
       <button type="button" onClick={onSelect} className={cn('flex-1 truncate px-2 py-1.5 text-left text-[11.5px] cursor-pointer', active && 'font-semibold text-accent-bright')}>
         {label}
       </button>

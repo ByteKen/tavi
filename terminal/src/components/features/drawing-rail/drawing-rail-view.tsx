@@ -155,7 +155,7 @@ export function DrawingRailView() {
           type="button"
           onClick={() => clearSymbol(symbol)}
           aria-label={`Remove unlocked ${symbol} drawings`}
-          className="group/btn relative flex h-[34px] w-[36px] items-center justify-center rounded-[5px] text-ink-muted transition-colors hover:bg-bear/14 hover:text-bear-bright focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"
+          className="group/btn relative flex h-[34px] w-[36px] items-center justify-center rounded-[6px] text-ink-muted transition-colors duration-150 hover:bg-bear/14 hover:text-bear-bright focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"
         >
           <Trash2 className="h-[16px] w-[16px]" />
           <RailTooltip label={`Remove ${symbol} Drawings`} />
@@ -169,10 +169,10 @@ export function DrawingRailView() {
           aria-label={showFavoritesBar ? 'Hide favorite bar' : 'Show favorite bar'}
           aria-pressed={showFavoritesBar}
           className={cn(
-            'group/btn relative flex h-[34px] w-[36px] items-center justify-center rounded-[5px] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
+            'group/btn relative flex h-[34px] w-[36px] items-center justify-center rounded-[6px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
             showFavoritesBar
-              ? 'bg-active text-accent-bright ring-1 ring-inset ring-line-focus/70 hover:bg-hover'
-              : 'text-ink-muted hover:bg-hover hover:text-ink',
+              ? 'bg-active text-accent-bright ring-1 ring-inset ring-white/[0.08] hover:bg-hover'
+              : 'text-ink-muted hover:bg-hover/85 hover:text-ink',
           )}
         >
           <Star className={cn('h-[16px] w-[16px]', showFavoritesBar && 'fill-current')} />

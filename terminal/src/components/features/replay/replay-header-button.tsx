@@ -78,13 +78,13 @@ export function ReplayHeaderButton() {
             ? 'Exit Bar Replay mode'
             : status === 'picking'
               ? 'Cancel Replay start selection (Esc)'
-              : 'Bar Replay — rewind candles and practice paper trading (or load CSV offline)'
+              : 'Bar Replay: rewind candles and practice paper trading (or load CSV offline)'
         }
         className={cn(
-          'flex h-[30px] items-center gap-1.5 rounded-[4px] border px-2 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
+          'flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
           isHighlighted
             ? 'border-amber-500/70 bg-amber-500/14 text-amber-300'
-            : 'border-transparent text-ink-secondary hover:border-line hover:bg-hover hover:text-ink',
+            : 'border-transparent text-ink-secondary hover:bg-hover/80 hover:text-ink',
         )}
       >
         {status === 'idle' && getMarketDataset(symbol, timeframe).bars.length < 2 && !csvDataset ? (

@@ -69,23 +69,23 @@ export function AlertsHeaderButton() {
         aria-label="Price alerts"
         aria-expanded={panelOpen}
         className={cn(
-          'relative flex h-[30px] items-center gap-1.5 rounded-[4px] border px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
+          'relative flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
           panelOpen
-            ? 'border-line-focus bg-hover text-white'
+            ? 'border-line-focus bg-active text-white ring-1 ring-inset ring-white/[0.06]'
             : activeCount > 0
               ? 'border-[#e5b84b]/35 bg-[#e5b84b]/10 text-[#e5b84b] hover:border-[#e5b84b]/60'
-              : 'border-line bg-surface-deep text-ink-secondary hover:border-line-focus hover:text-ink',
+              : 'border-transparent text-ink-secondary hover:bg-hover/80 hover:text-ink',
         )}
       >
         <Bell className="h-3.5 w-3.5" />
         {activeCount > 0 && <span className="font-num text-[10.5px]">{activeCount}</span>}
         {unreadCount > 0 && (
-          <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-[#e5b84b] ring-2 ring-surface" />
+          <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#e5b84b] ring-2 ring-surface" />
         )}
       </button>
 
       {panelOpen && (
-        <div className="fixed right-3 top-[48px] z-[80] flex max-h-[480px] w-[356px] flex-col overflow-hidden rounded-[7px] border border-line bg-elevated shadow-[0_20px_54px_rgba(0,0,0,0.92)]">
+        <div className="fixed right-3 top-[48px] z-[80] flex max-h-[480px] w-[356px] flex-col overflow-hidden rounded-[8px] border border-line bg-elevated shadow-[0_20px_54px_rgba(0,0,0,0.92)]">
           <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
             <div className="flex items-center gap-3 text-[11.5px]">
               <button
@@ -106,7 +106,7 @@ export function AlertsHeaderButton() {
             <button
               type="button"
               onClick={handleNewAlert}
-              className="inline-flex h-[24px] items-center gap-1 rounded-[4px] bg-white px-2 text-[10.5px] font-semibold text-black hover:bg-neutral-200 cursor-pointer"
+              className="inline-flex h-[24px] items-center gap-1 rounded-[6px] bg-white px-2 text-[10.5px] font-semibold text-black transition-colors hover:bg-neutral-200 cursor-pointer"
             >
               <Plus className="h-3 w-3" />
               <span>Add</span>
@@ -187,7 +187,7 @@ export function AlertsHeaderButton() {
                     <span className="font-num text-[9.5px] text-ink-muted">{formatRelativeTime(log.triggeredAtMs)}</span>
                   </div>
                   <span className="truncate text-[10px] text-ink-secondary">
-                    Hit {formatPrice(log.triggeredPrice, log.precision)}{log.message ? ` — ${log.message}` : ''}
+                    Hit {formatPrice(log.triggeredPrice, log.precision)}{log.message ? ` - ${log.message}` : ''}
                   </span>
                 </button>
               ))
