@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Clock } from 'lucide-react';
+import { HeaderTooltip } from '@/components/ui/header-tooltip';
 import { getBrokerOffsetSec, subscribeBrokerOffset } from '@/lib/market/chart-time-utils';
 import { formatHeaderClock } from '@/lib/market/header-clock-utils';
 import { cn } from '@/lib/utils';
@@ -58,14 +59,14 @@ export function HeaderClockView() {
     <div
       ref={rootRef}
       onMouseDown={(e) => e.stopPropagation()}
-      className="relative shrink-0"
+      className="group/tip relative shrink-0"
     >
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        title={readout.tooltip}
+        aria-label={readout.tooltip}
         className={cn(
           'flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2 font-num text-[11px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
           open
@@ -78,6 +79,8 @@ export function HeaderClockView() {
         <span className="hidden lg:inline text-ink-muted">·</span>
         <span className="hidden lg:inline text-[10px] text-ink-secondary">{readout.tzTag}</span>
       </button>
+
+      {!open && <HeaderTooltip text={readout.tooltip} />}
 
       {open && (
         <div

@@ -11,6 +11,7 @@ export const DEFAULT_RIGHT_GAP_BARS = 32;
 const offsetListeners = new Set<() => void>();
 const prevSymbolTicks = new Map<string, { brokerMs: number; utcNowMs: number }>();
 let cachedBrokerOffsetSec: number | null = loadSavedBrokerOffset();
+let forceUtcClock = false;
 
 function loadSavedBrokerOffset(): number | null {
   try {
@@ -47,8 +48,15 @@ export function estimateBrokerOffsetSec(brokerTimeSec: number, utcNowMs = Date.n
   return snapped === 0 ? 0 : snapped;
 }
 
+/** Switches chart clock between pure UTC (`0` offset for Market Data APIs) and MT5 broker offset. */
+export function setChartClockUtcMode(isUtc: boolean): void {
+  if (forceUtcClock === isUtc) return;
+  forceUtcClock = isUtc;
+  for (const fn of offsetListeners) fn();
+}
+
 export function getBrokerOffsetSec(): number | null {
-  return cachedBrokerOffsetSec;
+  return forceUtcClock ? 0 : cachedBrokerOffsetSec;
 }
 
 export function recordBrokerTickTime(
@@ -56,6 +64,7 @@ export function recordBrokerTickTime(
   utcNowMs = Date.now(),
   symbolKey = '__default__',
 ): boolean {
+  if (forceUtcClock) return false;
   if (!Number.isFinite(brokerMs) || brokerMs <= 0) return false;
   const prev = prevSymbolTicks.get(symbolKey);
   prevSymbolTicks.set(symbolKey, { brokerMs, utcNowMs });

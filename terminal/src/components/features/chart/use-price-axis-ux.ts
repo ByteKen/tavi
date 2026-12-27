@@ -10,6 +10,7 @@ import {
 import { tickBus } from '@/lib/market/tick-bus';
 import { clearSavedPriceRange, saveChartViewport } from '@/lib/persistence/chart-state-storage';
 import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
+import { useDataSourceStore } from '@/stores/data-source-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { captureChartViewport } from './chart-viewport-utils';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
@@ -68,15 +69,20 @@ export function usePriceAxisUx({
       }
 
       const showCountdown = useChartAppearanceStore.getState().appearance.showBarCountdown;
+      const dsState = useDataSourceStore.getState();
+      const lastLiveAt = tickBus.getLastLiveAt(symbol);
+      const feedConnected = dsState.config.activeSource === 'mt5'
+        ? useWorkspaceStore.getState().bridge.connected
+        : (dsState.status.connected || lastLiveAt !== null);
       const countdownText = showCountdown
         ? resolveBarCountdownText({
             lastBarTimeSec: lastBar.time,
             stepSec,
             utcNowMs: Date.now(),
             brokerOffsetSec: getBrokerOffsetSec(),
-            connected: useWorkspaceStore.getState().bridge.connected,
+            connected: feedConnected,
             lastTickBrokerMs: tickBus.getLastBrokerTickMs(symbol),
-            lastLiveTickLocalMs: tickBus.getLastLiveAt(symbol),
+            lastLiveTickLocalMs: lastLiveAt,
           })
         : '';
 

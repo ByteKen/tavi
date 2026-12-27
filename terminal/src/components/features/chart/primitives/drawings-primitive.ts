@@ -82,6 +82,11 @@ export class TaviDrawingsPrimitive implements ISeriesPrimitive<Time> {
   hitTestPositionBadge(x: number, y: number): PositionBadgeHitBox | null { return hitTestPositionBadges(this.positionBadgeBoxes, x, y); }
 
   updateState(next: Partial<PrimitiveRenderState>): void {
+    let changed = false;
+    for (const k of Object.keys(next) as Array<keyof PrimitiveRenderState>) {
+      if (!Object.is(this.state[k], next[k])) { changed = true; break; }
+    }
+    if (!changed) return;
     const prevSeq = this.state.reveal?.seq ?? -1;
     this.state = { ...this.state, ...next };
     const nextReveal = this.state.reveal;
