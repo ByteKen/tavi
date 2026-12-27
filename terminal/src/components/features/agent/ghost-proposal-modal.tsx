@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Crosshair, Eye, EyeOff, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, Crosshair, ShieldCheck, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { getSymbolSpec } from '@/constants/symbols';
 import { agentClient } from '@/lib/bridge/agent-client';
@@ -26,10 +26,6 @@ export function GhostProposalModal() {
   const closeGhostModal = useAgentStore((s) => s.closeGhostModal);
   const setProposedGhost = useAgentStore((s) => s.setProposedGhost);
 
-  const activeSymbol = useWorkspaceStore((s) => s.symbol);
-  const ghostVisible = useWorkspaceStore((s) => s.ghostSetupVisible);
-  const toggleGhostSetup = useWorkspaceStore((s) => s.toggleGhostSetup);
-  const setSymbol = useWorkspaceStore((s) => s.setSymbol);
   const loadTicketPreset = useWorkspaceStore((s) => s.loadTicketPreset);
 
   const visible = Boolean(open && ghost);
@@ -53,8 +49,6 @@ export function GhostProposalModal() {
   const isLong = ghost?.side === 'LONG';
   const stopPips = ghost && spec ? Math.abs(ghost.entry - ghost.sl) / spec.pipSize : 0;
   const estRiskUsd = ghost && spec ? stopPips * spec.pipValuePerLot * ghost.lots : 0;
-  const sameSymbol = Boolean(ghost && ghost.symbol.toUpperCase() === activeSymbol.toUpperCase());
-  const linesShownOnActiveChart = sameSymbol && ghostVisible;
 
   const handleLoadTicket = () => {
     if (!ghost) return;
@@ -68,16 +62,6 @@ export function GhostProposalModal() {
       lots: ghost.lots,
     });
     closeGhostModal();
-  };
-
-  const handleToggleLines = () => {
-    if (!ghost) return;
-    if (!sameSymbol) {
-      setSymbol(ghost.symbol);
-      if (!ghostVisible) toggleGhostSetup();
-      return;
-    }
-    toggleGhostSetup();
   };
 
   const handleDismiss = () => {
@@ -194,33 +178,18 @@ export function GhostProposalModal() {
               )}
 
               <p className="m-0 font-num text-[11px] text-ink-muted">
-                {ghost.lots.toFixed(2)} lots · {stopPips.toFixed(1)} pips (-{formatMoney(estRiskUsd)}) · Non-executing preview — confirm manually in Order Ticket.
+                {ghost.lots.toFixed(2)} lots · {stopPips.toFixed(1)} pips (-{formatMoney(estRiskUsd)}) · Non-executing ticket proposal. Confirm manually in Order Ticket.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-deep/65 px-5 py-3">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleDismiss}
-                  className="inline-flex h-[32px] items-center justify-center rounded-[7px] px-3 text-[12px] font-medium text-ink-secondary transition-colors hover:bg-bear/14 hover:text-bear-bright focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"
-                >
-                  Dismiss
-                </button>
-                <button
-                  type="button"
-                  onClick={handleToggleLines}
-                  className={cn(
-                    'inline-flex h-[32px] items-center justify-center gap-1.5 rounded-[7px] border px-3 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
-                    linesShownOnActiveChart
-                      ? 'border-line-focus bg-hover text-ink'
-                      : 'border-line bg-elevated text-ink-secondary hover:border-line-focus hover:text-ink',
-                  )}
-                >
-                  {linesShownOnActiveChart ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                  <span>{!sameSymbol ? `Show on ${ghost.symbol}` : linesShownOnActiveChart ? 'Hide Lines' : 'Show Lines'}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleDismiss}
+                className="inline-flex h-[32px] items-center justify-center rounded-[7px] px-3 text-[12px] font-medium text-ink-secondary transition-colors hover:bg-bear/14 hover:text-bear-bright focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"
+              >
+                Dismiss
+              </button>
 
               <button
                 type="button"

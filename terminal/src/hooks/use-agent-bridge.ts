@@ -36,10 +36,9 @@ export function useAgentBridge(activeSymbol: SymbolCode, activeTimeframe: Timefr
           useAgentStore.getState().receiveGhostProposal(ghost);
           if (ghost) {
             const ws = useWorkspaceStore.getState();
-            if (!ws.ghostSetupVisible) ws.toggleGhostSetup();
             ws.appendBridgeLog(
               'INFO',
-              `Ghost setup (${ghost.source}): ${ghost.side} ${ghost.symbol} @ ${ghost.entry} (manual confirm required)`,
+              `Ticket proposal (${ghost.source}): ${ghost.side} ${ghost.symbol} @ ${ghost.entry} (manual confirm required)`,
             );
           }
         },

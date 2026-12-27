@@ -38,7 +38,7 @@ pub fn tool_definitions() -> Value {
         }),
         json!({
             "name": "propose_ghost_setup",
-            "description": "Non-executing: plots a dashed Ghost Setup on the Tavi chart for manual human review and ticket pre-fill. NEVER executes a live MT5 order. Optionally pass `cited_ids`, `entry_ref_id`, `sl_ref_id`, or `tp_ref_id` to record v2 context IDs for grounding.",
+            "description": "Non-executing: opens a trade ticket proposal card/modal in Tavi for manual human review and 1-click Order Ticket pre-fill (does not plot chart lines; use draw_chart_plan for chart overlays, and NEVER executes live MT5 orders). Optionally pass `cited_ids`, `entry_ref_id`, `sl_ref_id`, or `tp_ref_id` to record v2 context IDs for grounding.",
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
             "inputSchema": {
                 "type": "object", "required": ["symbol", "side", "entry", "sl", "tp"],

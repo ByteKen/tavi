@@ -33,7 +33,7 @@ interface WorkspaceStore {
   symbol: SymbolCode; timeframe: Timeframe; rightDockTab: RightDockTab; rightDockOpen: boolean; rightDockWidth: number;
   blotterTab: BlotterTab; blotterOpen: boolean; blotterHeight: number; activeTool: DrawingToolId;
   magnetSnap: boolean; drawingsLocked: boolean; drawingsVisible: boolean; chartPanMode: ChartPanMode; resetChartViewSeq: number;
-  showEma: boolean; showVwap: boolean; showVolume: boolean; ghostSetupVisible: boolean;
+  showEma: boolean; showVwap: boolean; showVolume: boolean;
   connectModalOpen: boolean; commandPaletteOpen: boolean; historyModalOpen: boolean; newsModalOpen: boolean; scriptModalOpen: boolean; settingsModalOpen: boolean; settingsModalTab: SettingsModalTab; ticketPreset: TicketPreset | null;
   balance: number; equity: number | null; realizedDayPnl: number; maxDailyDrawdownPct: number;
   riskGuards: RiskGuardConfig; guardError: string | null; orderNotice: string | null;
@@ -46,7 +46,7 @@ interface WorkspaceStore {
   setRightDockTab: (tab: RightDockTab) => void; toggleRightDock: () => void; setRightDockWidth: (width: number) => void; setBlotterTab: (tab: BlotterTab) => void;
   toggleBlotter: () => void; setBlotterHeight: (height: number) => void; setActiveTool: (tool: DrawingToolId) => void;
   toggleMagnet: () => void; toggleDrawingsLocked: () => void; toggleDrawingsVisible: () => void;
-  toggleEma: () => void; toggleVwap: () => void; toggleVolume: () => void; toggleGhostSetup: () => void;
+  toggleEma: () => void; toggleVwap: () => void; toggleVolume: () => void;
   setChartPanMode: (mode: ChartPanMode) => void; toggleChartPanMode: () => void; requestChartViewReset: () => void;
   setConnectModalOpen: (open: boolean) => void; setCommandPaletteOpen: (open: boolean) => void; setHistoryModalOpen: (open: boolean) => void; setNewsModalOpen: (open: boolean) => void; setScriptModalOpen: (open: boolean) => void; openSettingsModal: (tab?: SettingsModalTab) => void; closeSettingsModal: () => void;
   loadTicketPreset: (preset: TicketPreset) => void; clearTicketPreset: () => void; clearGuardError: () => void; clearOrderNotice: () => void;
@@ -71,7 +71,6 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   magnetSnap: SAVED_PREFS.magnetSnap ?? true, drawingsLocked: SAVED_PREFS.drawingsLocked ?? false,
   drawingsVisible: SAVED_PREFS.drawingsVisible ?? true, chartPanMode: SAVED_PREFS.chartPanMode ?? 'fixed', resetChartViewSeq: 0,
   showEma: SAVED_PREFS.showEma ?? true, showVwap: SAVED_PREFS.showVwap ?? false, showVolume: SAVED_PREFS.showVolume ?? true,
-  ghostSetupVisible: SAVED_PREFS.ghostSetupVisible ?? true,
   connectModalOpen: false, commandPaletteOpen: false, historyModalOpen: false, newsModalOpen: false, scriptModalOpen: false, settingsModalOpen: false, settingsModalTab: 'appearance', ticketPreset: null,
   balance: 0, equity: null, realizedDayPnl: 0, maxDailyDrawdownPct: 3.0,
   riskGuards: INITIAL_RISK_GUARDS, guardError: null, orderNotice: null,
@@ -89,7 +88,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
   setActiveTool: (activeTool) => set({ activeTool }), toggleMagnet: () => set((s) => ({ magnetSnap: !s.magnetSnap })),
   toggleDrawingsLocked: () => set((s) => ({ drawingsLocked: !s.drawingsLocked })), toggleDrawingsVisible: () => set((s) => ({ drawingsVisible: !s.drawingsVisible })),
   toggleEma: () => set((s) => ({ showEma: !s.showEma })), toggleVwap: () => set((s) => ({ showVwap: !s.showVwap })),
-  toggleVolume: () => set((s) => ({ showVolume: !s.showVolume })), toggleGhostSetup: () => set((s) => ({ ghostSetupVisible: !s.ghostSetupVisible })),
+  toggleVolume: () => set((s) => ({ showVolume: !s.showVolume })),
   setChartPanMode: (chartPanMode) => set((s) => (s.chartPanMode === chartPanMode ? s : { chartPanMode })),
   toggleChartPanMode: () => set((s) => ({ chartPanMode: s.chartPanMode === 'free' ? 'fixed' : 'free' })),
   requestChartViewReset: () => set((s) => ({ resetChartViewSeq: s.resetChartViewSeq + 1 })),

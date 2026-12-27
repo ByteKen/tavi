@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Check, ChevronDown, ChevronRight, Crosshair, Eye, EyeOff, ShieldCheck, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, ChevronRight, Crosshair, ShieldCheck, X } from 'lucide-react';
 import { getSymbolSpec } from '@/constants/symbols';
 import { agentClient } from '@/lib/bridge/agent-client';
 import { formatMoney, formatPrice } from '@/lib/risk/risk-utils';
@@ -81,25 +81,11 @@ export function ChatTicketReceipt({ requestId, record }: { requestId: string; re
 }
 
 export function ChatTicketFloatingCard({ requestId, record, timeframe, pager }: ChatTicketCardProps) {
-  const proposedGhost = useAgentStore((s) => s.proposedGhost);
-  const ghostVisible = useWorkspaceStore((s) => s.ghostSetupVisible);
   const { proposal } = record;
   const spec = getSymbolSpec(proposal.symbol);
   const isLong = proposal.side === 'LONG';
   const stopPips = Math.abs(proposal.entry - proposal.sl) / spec.pipSize;
   const estRiskUsd = stopPips * spec.pipValuePerLot * proposal.lots;
-  const isPreviewOn = Boolean(proposedGhost?.id === proposal.id && ghostVisible);
-
-  const handleTogglePreview = () => {
-    const ag = useAgentStore.getState();
-    const ws = useWorkspaceStore.getState();
-    if (isPreviewOn) {
-      ws.toggleGhostSetup();
-      return;
-    }
-    ag.setProposedGhost(proposal);
-    if (!ws.ghostSetupVisible) ws.toggleGhostSetup();
-  };
 
   const handleDismiss = () => {
     const ag = useAgentStore.getState();
@@ -166,21 +152,6 @@ export function ChatTicketFloatingCard({ requestId, record, timeframe, pager }: 
         >
           <span>Load in Ticket</span>
           <ArrowRight className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={handleTogglePreview}
-          title={isPreviewOn ? 'Hide dashed preview on chart' : 'Show dashed preview on chart'}
-          className={cn(
-            'inline-flex h-[32px] items-center justify-center gap-1.5 rounded-[7px] border px-3 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/45 cursor-pointer',
-            isPreviewOn
-              ? 'border-white/28 bg-white/[0.10] text-white'
-              : 'border-white/[0.10] bg-white/[0.03] text-ink-secondary hover:border-white/20 hover:text-white',
-          )}
-        >
-          {isPreviewOn ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-          <span>{isPreviewOn ? 'Preview On' : 'Preview'}</span>
         </button>
 
         <button
