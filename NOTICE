@@ -89,10 +89,12 @@ External software, fonts, and runtime feeds (not distributed with Tavi)
   distributed with this repository or its release installers. Users install and
   run their own local copy of MetaTrader 5 (and Wine / CrossOver / Whisky /
   Bottles on macOS or Linux) under each vendor's separate license terms.
-  MetaTrader 5 and MQL5 are trademarks of MetaQuotes Ltd. TradingView and
-  Lightweight Charts are trademarks of TradingView, Inc. Tavi is an independent
-  project and is not affiliated with or endorsed by MetaQuotes Ltd.,
-  TradingView, Inc., or any broker.
+  MetaTrader 5 and MQL5 are trademarks of MetaQuotes Ltd. TradingView, Pine
+  Script, and Lightweight Charts are trademarks of TradingView, Inc. Tavi's
+  local scripting engine is an independent clean-room implementation built for
+  syntax compatibility and is not an official TradingView runtime. Tavi is an
+  independent project and is not affiliated with or endorsed by MetaQuotes
+  Ltd., TradingView, Inc., or any exchange, data vendor, or broker.
 
   The bundled bridge Expert Advisor (bridge/TaviBridge.mq5 and its compiled
   bridge/TaviBridge.ex5) is original MQL5 source code with zero external
@@ -122,16 +124,23 @@ External software, fonts, and runtime feeds (not distributed with Tavi)
   optionally fetches icons at runtime via jsDelivr (cdn.jsdelivr.net) from
   community icon repositories (nvstly/icons, davidepalazzo/ticker-logos,
   spothq/cryptocurrency-icons, and @lobehub/icons-static-svg) with no Referer
-  header, falling back automatically to built-in offline SVGs and monochrome
-  letter monograms.
+  header, and caches website favicons locally on demand for displayed Market
+  Data providers (MetaTrader 5, Binance, Coinbase, OKX, OANDA, Alpaca, and
+  Twelve Data), falling back automatically to built-in offline SVGs and
+  monochrome letter monograms.
 
 - Outbound network requests: Tavi collects no analytics or telemetry. By
   default, the desktop app only loads Inter and JetBrains Mono stylesheets/fonts
   from Google Fonts, optional icons via jsDelivr (cdn.jsdelivr.net), and checks
   GitHub Releases (github.com/ByteKen/tavi) for signed application updates.
-  When a user explicitly configures and sends messages in the optional AI Chat,
-  requests are sent directly from the user's machine to their configured AI
-  provider (and, if web research is enabled, public HTTPS search/article URLs
-  protected by SSRF checks). Opt-in offline voice dictation downloads open-weight
-  speech models (e.g., onnx-community/moonshine-tiny-ONNX, MIT) from Hugging Face
+  When a user explicitly selects Combined Auto or an optional Market Data API
+  source (Binance Public, Coinbase Public, OKX Public, OANDA v20, Alpaca
+  Markets, or Twelve Data), market history and live price requests are sent
+  directly from the user's machine to that selected provider using their OS
+  Credential Vault API key where required. When a user explicitly
+  configures and sends messages in the optional AI Chat, requests are sent
+  directly from the user's machine to their configured AI provider (and, if
+  web research is enabled, public HTTPS search/article URLs protected by SSRF
+  checks). Opt-in offline voice dictation downloads open-weight speech models
+  (e.g., onnx-community/moonshine-base-ONNX, MIT) from Hugging Face
   (huggingface.co) on demand and runs transcription locally on the user's device.
