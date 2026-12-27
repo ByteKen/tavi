@@ -20,6 +20,7 @@ import { BacktestOverviewView } from './backtest-overview-view';
 import { BacktestSettingsPanel } from './backtest-settings-panel';
 import { BacktestStressView } from './backtest-stress-view';
 import { BacktestToolbar } from './backtest-toolbar';
+import { BacktestTradesAnalysisView } from './backtest-trades-analysis-view';
 import { BacktestTradesTable } from './backtest-trades-table';
 import { computeDateCoverage, resolveEffectiveBarCount } from './backtest-view-utils';
 import type { BacktestSubTab } from './backtest-toolbar';
@@ -123,8 +124,7 @@ export function StrategyTesterView() {
     setSkeletonHold(true);
     holdTimerRef.current = window.setTimeout(() => setSkeletonHold(false), 240);
     void runBacktest({ symbol, timeframe, script: activeScript }).then((res) => {
-      setReportSeq((n) => n + 1);
-      setJustRanMs(res.durationMs);
+      setReportSeq((n) => n + 1); setJustRanMs(res.durationMs);
       if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
       flashTimerRef.current = window.setTimeout(() => setJustRanMs(null), 1100);
     });
@@ -146,7 +146,7 @@ export function StrategyTesterView() {
     clearReport();
     setSkeletonHold(false);
     setJustRanMs(null);
-    if (subTab === 'trades' || subTab === 'stress') setSubTab('overview');
+    if (subTab === 'analysis' || subTab === 'trades' || subTab === 'stress') setSubTab('overview');
   };
 
   const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -235,6 +235,8 @@ export function StrategyTesterView() {
               />
             ) : subTab === 'overview' ? (
               <BacktestOverviewView report={report} onJumpToTime={requestJumpToTime} />
+            ) : subTab === 'analysis' ? (
+              <BacktestTradesAnalysisView report={report} />
             ) : subTab === 'stress' ? (
               <BacktestStressView report={report} />
             ) : (

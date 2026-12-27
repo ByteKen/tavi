@@ -1,55 +1,28 @@
 import { create } from 'zustand';
 import { getSymbolSpec } from '@/constants/symbols';
+import { loadBacktestConfig, saveBacktestConfig } from '@/lib/backtest/backtest-config-storage';
 import {
   getWarehouseStats,
   loadWarehouseBars,
   syncDeepMt5History,
 } from '@/lib/backtest/backtest-engine-client';
+import { loadBacktestAuxBars } from '@/lib/backtest/backtest-secondary-loader';
 import { runStrategyBacktestAsync } from '@/lib/backtest/backtest-worker-client';
 import { DEFAULT_BACKTEST_CONFIG } from '@/lib/backtest/backtest.types';
 import { isTauriRuntime } from '@/lib/bridge/mt5-client';
 import {
   getMarketDataset, loadMoreMarketHistory, MAX_CACHED_BARS,
 } from '@/lib/market/market-history-cache';
+import { buildWorkspaceLibrariesMap } from '@/lib/script/script-imports';
 import { useBacktestStressStore } from './backtest-stress-state';
 import { useReplayStore } from './replay-state';
+import { useScriptStore } from './script-state';
 import type { BarWarehouseStats } from '@/lib/backtest/backtest-stress.types';
 import type { BacktestConfig, BacktestReport, CsvOhlcvDataset } from '@/lib/backtest/backtest.types';
 import type { Bar, SymbolCode, Timeframe } from '@/lib/market/market.types';
 import type { SavedScript } from '@/lib/script/script.types';
 
-const CONFIG_STORAGE_KEY = 'tavi.backtest.config.v1';
 export const MAX_DEEP_WAREHOUSE_BARS = 200_000;
-
-function loadConfig(): BacktestConfig {
-  if (typeof window === 'undefined') return { ...DEFAULT_BACKTEST_CONFIG };
-  try {
-    const raw = window.localStorage.getItem(CONFIG_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_BACKTEST_CONFIG };
-    const parsed = JSON.parse(raw) as Partial<BacktestConfig>;
-    return {
-      initialCapital: typeof parsed.initialCapital === 'number' && parsed.initialCapital > 0 ? parsed.initialCapital : DEFAULT_BACKTEST_CONFIG.initialCapital,
-      defaultLots: typeof parsed.defaultLots === 'number' && parsed.defaultLots > 0 ? parsed.defaultLots : DEFAULT_BACKTEST_CONFIG.defaultLots,
-      riskPct: typeof parsed.riskPct === 'number' && parsed.riskPct > 0 && parsed.riskPct <= 20 ? parsed.riskPct : DEFAULT_BACKTEST_CONFIG.riskPct,
-      sizingMode: parsed.sizingMode === 'units' || parsed.sizingMode === 'risk' ? parsed.sizingMode : 'lots',
-      spreadPips: typeof parsed.spreadPips === 'number' && parsed.spreadPips >= 0 ? parsed.spreadPips : DEFAULT_BACKTEST_CONFIG.spreadPips,
-      commissionPerLot: typeof parsed.commissionPerLot === 'number' && parsed.commissionPerLot >= 0 ? parsed.commissionPerLot : DEFAULT_BACKTEST_CONFIG.commissionPerLot,
-      slippagePips: typeof parsed.slippagePips === 'number' && parsed.slippagePips >= 0 ? parsed.slippagePips : DEFAULT_BACKTEST_CONFIG.slippagePips,
-      fromDate: typeof parsed.fromDate === 'string' ? parsed.fromDate : '',
-      toDate: typeof parsed.toDate === 'string' ? parsed.toDate : '',
-      maxBars: typeof parsed.maxBars === 'number' && Number.isFinite(parsed.maxBars) && parsed.maxBars >= 50
-        ? Math.round(parsed.maxBars)
-        : null,
-    };
-  } catch {
-    return { ...DEFAULT_BACKTEST_CONFIG };
-  }
-}
-
-function saveConfig(cfg: BacktestConfig): void {
-  if (typeof window === 'undefined') return;
-  try { window.localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(cfg)); } catch { /* ignore */ }
-}
 
 const seriesKey = (symbol: SymbolCode, timeframe: Timeframe) => `${symbol}:${timeframe}`;
 
@@ -89,7 +62,7 @@ interface BacktestStore {
   requestJumpToTime: (unixSec: number) => void;
 }
 
-const initialConfig = loadConfig();
+const initialConfig = loadBacktestConfig();
 useReplayStore.getState().updateConfig(initialConfig);
 let backtestRunSeq = 0;
 
@@ -110,14 +83,14 @@ export const useBacktestStore = create<BacktestStore>((set, get) => ({
 
   updateConfig: (patch) => {
     const next = { ...get().config, ...patch };
-    saveConfig(next);
+    saveBacktestConfig(next);
     useReplayStore.getState().updateConfig(next);
     set({ config: next });
   },
 
   resetConfig: () => {
     const fresh = { ...DEFAULT_BACKTEST_CONFIG };
-    saveConfig(fresh);
+    saveBacktestConfig(fresh);
     useReplayStore.getState().updateConfig(fresh);
     set({ config: fresh });
   },
@@ -162,10 +135,15 @@ export const useBacktestStore = create<BacktestStore>((set, get) => ({
     const label = useCsv ? `CSV: ${csvDataset.name}` : useWarehouse ? `SQLite ${symbol} ${timeframe}` : `MT5 ${symbol} ${timeframe}`;
 
     set({ running: true, selectedScriptId: script.id });
+    const effectiveCode = overrideCode ?? script.code;
+    const aux = await loadBacktestAuxBars({ code: effectiveCode, symbol, timeframe, config, primaryBars: bars });
+    const libraries = buildWorkspaceLibrariesMap(useScriptStore.getState().scripts);
     const report = await runStrategyBacktestAsync({
-      scriptId: script.id, scriptName: script.name, code: overrideCode ?? script.code,
+      scriptId: script.id, scriptName: script.name, code: effectiveCode,
       inputOverrides: script.inputOverrides, bars, symbol, timeframe,
       spec: getSymbolSpec(symbol), dataSourceLabel: label, config,
+      secondaryBars: aux.secondaryBars, lowerTfBars: aux.lowerTfBars,
+      magnifierBars: aux.magnifierBars, magnifierTimeframe: aux.magnifierTimeframe, libraries,
     });
     if (seq === backtestRunSeq) set({ report, running: false, selectedScriptId: script.id });
     return report;

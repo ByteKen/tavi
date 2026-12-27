@@ -34,6 +34,8 @@ function makeReport(pnls: number[]): BacktestReport {
       spreadPips: 1,
       commissionPerLot: 7,
       slippagePips: 0.2,
+      fillTiming: 'next_open',
+      intrabarMode: 'ohlc_4tick',
       fromDate: '',
       toDate: '',
       maxBars: null,

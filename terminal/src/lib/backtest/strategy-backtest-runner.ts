@@ -1,5 +1,6 @@
 import { evaluateScript } from '@/lib/script/script-runtime';
 import { computeBacktestMetrics } from './backtest-metrics';
+import { computeTradesAnalysis } from './backtest-trades-analysis';
 import type { Bar, SymbolCode, SymbolSpec, Timeframe } from '@/lib/market/market.types';
 import type { ScriptInputValue, StrategyCostOptions } from '@/lib/script/script.types';
 import type { BacktestConfig, BacktestReport } from './backtest.types';
@@ -15,6 +16,11 @@ export interface RunStrategyBacktestParams {
   spec: SymbolSpec;
   dataSourceLabel: string;
   config: BacktestConfig;
+  secondaryBars?: Record<string, readonly Bar[]>;
+  lowerTfBars?: Record<string, readonly Bar[]>;
+  magnifierBars?: readonly Bar[];
+  magnifierTimeframe?: Timeframe;
+  libraries?: Record<string, string>;
 }
 
 export function isStrategyCode(code: string): boolean {
@@ -30,7 +36,10 @@ function parseIsoBoundary(dateStr: string, endOfDay: boolean): number | null {
 }
 
 export function runStrategyBacktest(params: RunStrategyBacktestParams): BacktestReport {
-  const { scriptId, scriptName, code, inputOverrides, bars: rawBars, symbol, timeframe, spec, dataSourceLabel, config } = params;
+  const {
+    scriptId, scriptName, code, inputOverrides, bars: rawBars, symbol, timeframe, spec, dataSourceLabel, config,
+    secondaryBars, lowerTfBars, magnifierBars, magnifierTimeframe, libraries,
+  } = params;
   const fromTime = parseIsoBoundary(config.fromDate, false);
   const toTime = parseIsoBoundary(config.toDate, true);
   const hasDateRange = fromTime !== null || toTime !== null;
@@ -50,6 +59,9 @@ export function runStrategyBacktest(params: RunStrategyBacktestParams): Backtest
     halfSpread: (Math.max(0, config.spreadPips) * spec.pipSize) / 2,
     slippage: Math.max(0, config.slippagePips) * spec.pipSize,
     commissionPerLot: Math.max(0, config.commissionPerLot),
+    fillTiming: config.fillTiming ?? 'next_open',
+    intrabarMode: config.intrabarMode ?? 'ohlc_4tick',
+    useBarMagnifier: Boolean(config.useBarMagnifier),
     fromTime,
     toTime,
   };
@@ -95,7 +107,9 @@ export function runStrategyBacktest(params: RunStrategyBacktestParams): Backtest
     }
   }
 
-  const res = evaluateScript(code, bars, { symbol, timeframe, mintick, inputOverrides, strategyCosts });
+  const res = evaluateScript(code, bars, {
+    symbol, timeframe, mintick, inputOverrides, strategyCosts, secondaryBars, lowerTfBars, magnifierBars, libraries,
+  });
   if (!res.ok) {
     return {
       scriptId, scriptName, symbol, timeframe, dataSourceLabel,
@@ -117,6 +131,14 @@ export function runStrategyBacktest(params: RunStrategyBacktestParams): Backtest
 
   const summary = res.strategySummary;
   const metrics = computeBacktestMetrics(summary.trades, summary.equityCurve, summary.initialCapital, summary.finalEquity);
+  const analysis = computeTradesAnalysis({
+    trades: summary.trades,
+    equityCurve: summary.equityCurve,
+    bars,
+    initialCapital: summary.initialCapital,
+    finalEquity: summary.finalEquity,
+    riskFreeRate: summary.riskFreeRate,
+  });
   const firstEq = summary.equityCurve[0];
   const lastEq = summary.equityCurve[summary.equityCurve.length - 1];
 
@@ -132,9 +154,12 @@ export function runStrategyBacktest(params: RunStrategyBacktestParams): Backtest
     toTime: lastEq?.time ?? bars[bars.length - 1].time,
     config,
     metrics,
+    analysis,
     trades: summary.trades,
     equityCurve: summary.equityCurve,
     openPosition: summary.openPosition,
+    magnifierBarsUsed: summary.magnifierBarsUsed,
+    magnifierTimeframe: summary.magnifierBarsUsed ? magnifierTimeframe : undefined,
     durationMs: res.durationMs,
     error: null,
   };

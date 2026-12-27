@@ -128,6 +128,7 @@ export function BacktestOverviewView({ report, onJumpToTime }: BacktestOverviewV
       <motion.div {...reveal(0.12)} className="min-h-[168px] min-w-0 flex-1">
         <EquityCurveChart
           points={report.equityCurve}
+          buyAndHoldCurve={report.analysis?.buyAndHoldCurve}
           initialCapital={m.initialCapital}
           evaluatedBars={report.evaluatedBars}
           tradeCount={m.totalTrades}

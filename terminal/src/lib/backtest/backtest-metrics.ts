@@ -84,7 +84,7 @@ export function computeBacktestMetrics(
       curLosses = 0;
     }
 
-    if (Number.isFinite(t.rMultiple) && t.rMultiple !== 0) {
+    if (t.sl > 0 && Number.isFinite(t.rMultiple)) {
       sumR += t.rMultiple;
       rCount += 1;
     }
@@ -112,14 +112,18 @@ export function computeBacktestMetrics(
   const expectancyUsd = totalTrades > 0 ? (grossProfit - grossLoss) / totalTrades : 0;
   const avgRMultiple = rCount > 0 ? sumR / rCount : 0;
 
-  // Per-trade return Sharpe-like ratio (mean / stdev * sqrt(N))
+  // Annualized per-trade Sharpe ratio: (mean / sampleStd) * sqrt(tradesPerYear)
   let sharpeRatio = 0;
   if (totalTrades >= 2 && initialCapital > 0) {
+    const firstT = equityCurve[0]?.time ?? trades[0]?.entryTime ?? 0;
+    const lastT = equityCurve[equityCurve.length - 1]?.time ?? trades[trades.length - 1]?.exitTime ?? 0;
+    const spanYears = Math.max(0, (lastT - firstT) / (86_400 * 365.25));
+    const annScale = Math.sqrt(spanYears >= 7 / 365.25 ? totalTrades / spanYears : totalTrades);
     const rets = trades.map((t) => t.netPnl / initialCapital);
     const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
     const variance = rets.reduce((a, r) => a + (r - mean) * (r - mean), 0) / (rets.length - 1);
     const std = Math.sqrt(variance);
-    if (std > 1e-9) sharpeRatio = (mean / std) * Math.sqrt(rets.length);
+    if (std > 1e-9) sharpeRatio = Math.max(-99.99, Math.min(99.99, (mean / std) * annScale));
   }
 
   return {
@@ -179,11 +183,17 @@ function csvCell(val: string | number): string {
   return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
 }
 
+/** Neutralizes spreadsheet formula triggers (=, +, -, @, tab, CR) in untrusted Pine text fields. */
+function csvSafeText(val: string): string {
+  return /^[=+\-@\t\r]/.test(val) ? `'${val}` : val;
+}
+
 export function tradesToCsv(trades: readonly SimulatedTrade[], symbol: string, precision: number): string {
   const header = [
     '#', 'Symbol', 'Side', 'Lots', 'EntryTimeUtc', 'EntryPrice',
     'ExitTimeUtc', 'ExitPrice', 'SL', 'TP', 'GrossPnL', 'Commission',
-    'NetPnL', 'RMultiple', 'CumEquity', 'ExitReason', 'EntryNote', 'ExitNote',
+    'NetPnL', 'ReturnPct', 'DurationBars', 'MFE_USD', 'MAE_USD',
+    'RMultiple', 'CumEquity', 'ExitReason', 'EntryNote', 'ExitNote',
   ].join(',');
   const rows = trades.map((t, idx) => [
     idx + 1, symbol, t.side, t.lots.toFixed(2),
@@ -191,7 +201,10 @@ export function tradesToCsv(trades: readonly SimulatedTrade[], symbol: string, p
     new Date(t.exitTime * 1000).toISOString(), t.exitPrice.toFixed(precision),
     t.sl > 0 ? t.sl.toFixed(precision) : '', t.tp > 0 ? t.tp.toFixed(precision) : '',
     t.grossPnl.toFixed(2), t.commission.toFixed(2), t.netPnl.toFixed(2),
-    t.rMultiple.toFixed(2), t.cumEquity.toFixed(2), t.exitReason, t.entryComment, t.exitComment,
+    (t.returnPct ?? 0).toFixed(2), t.durationBars ?? Math.max(0, t.exitBarIndex - t.entryBarIndex),
+    (t.maxRunupUsd ?? 0).toFixed(2), (t.maxDrawdownUsd ?? 0).toFixed(2),
+    t.rMultiple.toFixed(2), t.cumEquity.toFixed(2), t.exitReason,
+    csvSafeText(t.entryComment), csvSafeText(t.exitComment),
   ].map(csvCell).join(','));
   return [header, ...rows].join('\n');
 }

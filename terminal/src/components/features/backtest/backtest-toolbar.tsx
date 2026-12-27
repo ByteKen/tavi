@@ -6,7 +6,7 @@ import type { DateCoverageInfo } from './backtest-view-utils';
 import type { Timeframe } from '@/lib/market/market.types';
 import type { SavedScript } from '@/lib/script/script.types';
 
-export type BacktestSubTab = 'overview' | 'trades' | 'stress' | 'loop' | 'settings';
+export type BacktestSubTab = 'overview' | 'analysis' | 'trades' | 'stress' | 'loop' | 'settings';
 
 interface BacktestToolbarProps {
   scripts: readonly SavedScript[];
@@ -96,6 +96,7 @@ export function BacktestToolbar(props: BacktestToolbarProps) {
         <div className="flex items-center rounded-[5px] border border-line bg-surface-deep/90 p-0.5 text-[10px]">
           {([
             { id: 'overview', label: 'Overview', badge: null },
+            { id: 'analysis', label: 'Analysis', badge: null },
             { id: 'trades', label: 'Trades', badge: hasReport ? String(tradeCount) : null },
             { id: 'stress', label: 'Stress Test', badge: hasReport && stressPassPct !== null ? `${Math.round(stressPassPct)}%` : null },
             { id: 'loop', label: 'Loop', badge: loopWinnerCount > 0 ? String(loopWinnerCount) : null },

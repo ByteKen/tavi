@@ -16,6 +16,7 @@ import type { EquityPoint, OpenSimulatedPosition } from '@/lib/backtest/backtest
 
 interface EquityCurveChartProps {
   points: readonly EquityPoint[];
+  buyAndHoldCurve?: readonly { time: number; equity: number }[];
   initialCapital: number;
   evaluatedBars: number;
   tradeCount: number;
@@ -25,6 +26,7 @@ interface EquityCurveChartProps {
 
 export function EquityCurveChart({
   points,
+  buyAndHoldCurve,
   initialCapital,
   evaluatedBars,
   tradeCount,
@@ -35,10 +37,11 @@ export function EquityCurveChart({
   const sampled = useMemo(() => downsampleEquityCurve(points, 300), [points]);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [showDd, setShowDd] = useState(true);
+  const [showBh, setShowBh] = useState(false);
 
   const geom = useMemo(
-    () => buildEquityCurveGeometry(sampled, initialCapital),
-    [sampled, initialCapital],
+    () => buildEquityCurveGeometry(sampled, initialCapital, showBh ? buyAndHoldCurve : undefined),
+    [sampled, initialCapital, showBh, buyAndHoldCurve],
   );
 
   if (!geom) {
@@ -88,6 +91,20 @@ export function EquityCurveChart({
               </span>
             </span>
           )}
+          {buyAndHoldCurve && buyAndHoldCurve.length === sampled.length && (
+            <button
+              type="button"
+              onClick={() => setShowBh((v) => !v)}
+              title="Toggle Buy & Hold benchmark overlay"
+              className={cn(
+                'inline-flex h-[18px] items-center gap-1 rounded-[3px] border px-1.5 font-num text-[9px] font-medium transition-colors cursor-pointer',
+                showBh ? 'border-amber-500/45 bg-amber-500/12 text-amber-200' : 'border-line text-ink-muted hover:text-ink',
+              )}
+            >
+              <span className={cn('h-1.5 w-1.5 rounded-full', showBh ? 'bg-amber-400' : 'bg-ink-muted/50')} />
+              B&amp;H
+            </button>
+          )}
           {geom.maxDd > 0 && (
             <button
               type="button"
@@ -134,6 +151,7 @@ export function EquityCurveChart({
             />
 
             {showDd && geom.ddPath && <path d={geom.ddPath} fill="rgba(242, 54, 69, 0.16)" />}
+            {showBh && geom.bhPath && <path d={geom.bhPath} fill="none" stroke="rgba(251, 191, 36, 0.72)" strokeWidth="1.25" strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />}
             <path d={geom.areaPath} fill={`url(#${gradId})`} />
             <path d={geom.linePath} fill="none" stroke={stroke} strokeWidth="1.75" vectorEffect="non-scaling-stroke" />
           </svg>

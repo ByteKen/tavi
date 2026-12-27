@@ -106,9 +106,11 @@ export function BacktestTradesTable({ trades, precision, onJumpToTime }: Backtes
                 <th className="px-2 py-1.5 text-right">Entry Px</th>
                 <th className="px-2 py-1.5">Exit (UTC)</th>
                 <th className="px-2 py-1.5 text-right">Exit Px</th>
-                <th className="px-2 py-1.5 text-right">Dur</th>
+                <th className="px-2 py-1.5 text-right"><SortButton label="Bars" active={sortKey === 'bars'} dir={sortDir} align="right" onClick={() => toggleSort('bars')} /></th>
                 <th className="px-2 py-1.5 text-right">Lots</th>
                 <th className="px-2 py-1.5 text-right"><SortButton label="Net P&L" active={sortKey === 'netPnl'} dir={sortDir} align="right" onClick={() => toggleSort('netPnl')} /></th>
+                <th className="px-2 py-1.5 text-right"><SortButton label="MFE" active={sortKey === 'mfe'} dir={sortDir} align="right" onClick={() => toggleSort('mfe')} /></th>
+                <th className="px-2 py-1.5 text-right"><SortButton label="MAE" active={sortKey === 'mae'} dir={sortDir} align="right" onClick={() => toggleSort('mae')} /></th>
                 <th className="px-2 py-1.5 text-right"><SortButton label="R" active={sortKey === 'rMultiple'} dir={sortDir} align="right" onClick={() => toggleSort('rMultiple')} /></th>
                 <th className="px-2 py-1.5 text-right">Equity</th>
                 <th className="px-2.5 py-1.5">Exit</th>
@@ -117,7 +119,7 @@ export function BacktestTradesTable({ trades, precision, onJumpToTime }: Backtes
             <tbody>
               {pageRows.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="px-3 py-8 text-center font-sans text-[11px] text-ink-muted">
+                  <td colSpan={14} className="px-3 py-8 text-center font-sans text-[11px] text-ink-muted">
                     No simulated trades matched this filter.
                   </td>
                 </tr>
@@ -146,17 +148,24 @@ export function BacktestTradesTable({ trades, precision, onJumpToTime }: Backtes
                       <td className="px-2 py-1.5 text-right text-ink">{formatPrice(t.entryPrice, precision)}</td>
                       <td className="px-2 py-1.5 text-ink-secondary whitespace-nowrap">{fmtTradeUtc(t.exitTime)}</td>
                       <td className="px-2 py-1.5 text-right text-ink">{formatPrice(t.exitPrice, precision)}</td>
-                      <td className="px-2 py-1.5 text-right text-ink-muted">{fmtTradeDuration(t.entryTime, t.exitTime)}</td>
+                      <td className="px-2 py-1.5 text-right text-ink-muted" title={fmtTradeDuration(t.entryTime, t.exitTime)}>
+                        {t.durationBars ?? Math.max(0, t.exitBarIndex - t.entryBarIndex)}b
+                      </td>
                       <td className="px-2 py-1.5 text-right text-ink-secondary">{t.lots.toFixed(2)}</td>
                       <td className="px-2 py-1.5 text-right">
                         <div className="inline-flex flex-col items-end">
-                          <span className={cn('font-semibold leading-tight', t.netPnl >= 0 ? 'text-bull-bright' : 'text-bear-bright')}>{formatSignedMoney(t.netPnl)}</span>
+                          <span className={cn('font-semibold leading-tight', t.netPnl >= 0 ? 'text-bull-bright' : 'text-bear-bright')}>
+                            {formatSignedMoney(t.netPnl)}
+                            {t.returnPct !== undefined && <span className="ml-1 text-[9px] font-normal opacity-80">({t.returnPct >= 0 ? '+' : ''}{t.returnPct.toFixed(1)}%)</span>}
+                          </span>
                           <span className="mt-0.5 h-[2px] w-12 overflow-hidden rounded-full bg-surface-deep">
                             <span className={cn('block h-full', t.netPnl >= 0 ? 'bg-bull/80' : 'bg-bear/80')} style={{ width: `${barW}%`, marginLeft: 'auto' }} />
                           </span>
                         </div>
                       </td>
-                      <td className="px-2 py-1.5 text-right text-ink-secondary">{t.rMultiple !== 0 ? formatRMultiple(t.rMultiple) : '—'}</td>
+                      <td className="px-2 py-1.5 text-right text-bull-bright/85">{t.maxRunupUsd ? `+${formatMoney(t.maxRunupUsd)}` : '-'}</td>
+                      <td className="px-2 py-1.5 text-right text-bear-bright/85">{t.maxDrawdownUsd ? `-${formatMoney(t.maxDrawdownUsd)}` : '-'}</td>
+                      <td className="px-2 py-1.5 text-right text-ink-secondary">{t.rMultiple !== 0 ? formatRMultiple(t.rMultiple) : '-'}</td>
                       <td className="px-2 py-1.5 text-right text-ink">{formatMoney(t.cumEquity)}</td>
                       <td className="px-2.5 py-1.5">
                         <span className={cn('inline-block rounded-[3px] border px-1.5 py-px font-sans text-[9px] font-medium uppercase', getExitReasonBadgeClass(t.exitReason))}>

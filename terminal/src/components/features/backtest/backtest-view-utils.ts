@@ -10,7 +10,7 @@ export {
 export type { DateCoverageInfo } from './backtest-date-utils';
 
 export type TradeFilter = 'all' | 'wins' | 'losses' | 'long' | 'short';
-export type TradeSortKey = 'num' | 'netPnl' | 'rMultiple';
+export type TradeSortKey = 'num' | 'netPnl' | 'rMultiple' | 'mfe' | 'mae' | 'bars';
 
 export const MIN_BACKTEST_BARS = 50;
 export const BAR_WINDOW_PRESETS = [
@@ -72,7 +72,11 @@ export function fmtSignedCompactUsd(val: number): string {
   return `${sign}${fmtCompactUsd(val)}`;
 }
 
-export function buildEquityCurveGeometry(sampled: readonly EquityPoint[], initialCapital: number) {
+export function buildEquityCurveGeometry(
+  sampled: readonly EquityPoint[],
+  initialCapital: number,
+  benchmarkCurve?: readonly { time: number; equity: number }[],
+) {
   if (sampled.length < 2) return null;
   let minEq = initialCapital;
   let maxEq = initialCapital;
@@ -81,6 +85,13 @@ export function buildEquityCurveGeometry(sampled: readonly EquityPoint[], initia
     if (p.equity < minEq) minEq = p.equity;
     if (p.equity > maxEq) maxEq = p.equity;
     if (p.drawdownPct > maxDd) maxDd = p.drawdownPct;
+  }
+  const hasBh = Boolean(benchmarkCurve && benchmarkCurve.length === sampled.length);
+  if (hasBh && benchmarkCurve) {
+    for (const b of benchmarkCurve) {
+      if (b.equity < minEq) minEq = b.equity;
+      if (b.equity > maxEq) maxEq = b.equity;
+    }
   }
   const span = Math.max(maxEq - minEq, initialCapital * 0.004, 1);
   const lo = minEq - span * 0.1;
@@ -100,6 +111,9 @@ export function buildEquityCurveGeometry(sampled: readonly EquityPoint[], initia
     p,
   }));
   const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+  const bhPath = hasBh && benchmarkCurve
+    ? benchmarkCurve.map((b, i) => `${i === 0 ? 'M' : 'L'}${toX(i).toFixed(1)},${toY(b.equity).toFixed(1)}`).join(' ')
+    : '';
   const areaPath = `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${baseY.toFixed(1)} L${coords[0].x.toFixed(1)},${baseY.toFixed(1)} Z`;
 
   const ddScale = maxDd > 0 ? Math.min(34, plotH * 0.28) / maxDd : 0;
@@ -118,6 +132,7 @@ export function buildEquityCurveGeometry(sampled: readonly EquityPoint[], initia
   return {
     coords,
     linePath,
+    bhPath,
     areaPath,
     ddPath,
     baseY,
@@ -125,7 +140,7 @@ export function buildEquityCurveGeometry(sampled: readonly EquityPoint[], initia
     minEq,
     maxEq,
     maxDd,
-    dateSpan: firstTime && lastTime ? `${fmtShortDate(firstTime)} – ${fmtShortDate(lastTime)}` : '',
+    dateSpan: firstTime && lastTime ? `${fmtShortDate(firstTime)} - ${fmtShortDate(lastTime)}` : '',
   };
 }
 
@@ -176,11 +191,15 @@ export function filterAndSortTrades(
     return true;
   });
 
-  const rows = [...filtered].sort((a, b) => {
-    const av = sortKey === 'num' ? a.num : sortKey === 'netPnl' ? a.t.netPnl : a.t.rMultiple;
-    const bv = sortKey === 'num' ? b.num : sortKey === 'netPnl' ? b.t.netPnl : b.t.rMultiple;
-    return sortDir === 'asc' ? av - bv : bv - av;
-  });
+  const valOf = (item: { num: number; t: SimulatedTrade }) => {
+    if (sortKey === 'num') return item.num;
+    if (sortKey === 'netPnl') return item.t.netPnl;
+    if (sortKey === 'rMultiple') return item.t.rMultiple;
+    if (sortKey === 'mfe') return item.t.maxRunupUsd ?? 0;
+    if (sortKey === 'mae') return item.t.maxDrawdownUsd ?? 0;
+    return item.t.durationBars ?? Math.max(0, item.t.exitBarIndex - item.t.entryBarIndex);
+  };
+  const rows = [...filtered].sort((a, b) => (sortDir === 'asc' ? valOf(a) - valOf(b) : valOf(b) - valOf(a)));
 
   let subsetNet = 0;
   let wins = 0;

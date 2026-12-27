@@ -66,7 +66,9 @@ export function BacktestIdleState({
                   )}
                 </div>
                 <div className="mt-0.5 flex items-center gap-2 text-[10px] text-ink-muted">
-                  <span>SL-first intrabar simulation · Zero live MT5 orders</span>
+                  <span>
+                    {config.fillTiming === 'on_close' ? 'Signal-close' : 'Next-open'} · {config.intrabarMode === 'sl_first' ? 'SL-first' : '4-tick OHLC'} · Zero live MT5 orders
+                  </span>
                   {scriptName && (
                     <button
                       type="button"

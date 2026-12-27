@@ -1,6 +1,7 @@
-import { CalendarRange, Database, Loader2, RotateCcw, ShieldCheck, SlidersHorizontal, Wallet } from 'lucide-react';
+import { CalendarRange, Database, Loader2, RotateCcw, SlidersHorizontal, Wallet } from 'lucide-react';
 import { NumberInput } from '@/components/ui/number-input';
 import { cn } from '@/lib/utils';
+import { BacktestEmulatorBar } from './backtest-emulator-bar';
 import { clampBacktestDatePatch, fmtShortDate, toIsoDateUtc } from './backtest-view-utils';
 import type { DateCoverageInfo } from './backtest-view-utils';
 import type { BacktestConfig } from '@/lib/backtest/backtest.types';
@@ -220,12 +221,7 @@ export function BacktestSettingsPanel({
         </section>
       </div>
 
-      <div className="flex items-center gap-2 rounded-[6px] border border-line-muted bg-surface/65 px-2.5 py-1.5 text-[10px] text-ink-muted">
-        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-bull-bright/80" />
-        <span>
-          Shared with Bar Replay SIM: conservative SL-first intrabar tie-break, gap-aware fills, round-trip commission per lot, and strictly zero live MT5 order access.
-        </span>
-      </div>
+      <BacktestEmulatorBar config={config} onChange={onChange} />
     </div>
   );
 }
