@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  computeAudioRms,
-  concatFloat32Chunks,
-  formatMicPermissionError,
-  MAX_RECORDING_SECONDS,
-  MIN_SPEECH_RMS,
-  TARGET_AUDIO_SAMPLE_RATE,
-  WAVEFORM_BAR_COUNT,
+  computeAudioRms, concatFloat32Chunks, formatMicPermissionError,
+  MAX_RECORDING_SECONDS, MIN_SPEECH_RMS, TARGET_AUDIO_SAMPLE_RATE, WAVEFORM_BAR_COUNT,
 } from '@/lib/chat/chat-audio-utils';
 import { extractChatError } from '@/lib/chat/chat-stream-utils';
 import { createUnlockedAudioContext, startMicPcmCapture } from '@/lib/chat/mic-pcm-capture';
@@ -41,23 +36,16 @@ export function useAudioRecorder(
   const [levels, setLevels] = useState<number[]>(IDLE_LEVELS);
   const [error, setError] = useState<string | null>(null);
 
-  const getDraftRef = useRef(getDraft);
-  const onDraftRef = useRef(onDraftChange);
-  const onFocusRef = useRef(onFocusInput);
-  getDraftRef.current = getDraft;
-  onDraftRef.current = onDraftChange;
-  onFocusRef.current = onFocusInput;
+  const getDraftRef = useRef(getDraft), onDraftRef = useRef(onDraftChange), onFocusRef = useRef(onFocusInput);
+  getDraftRef.current = getDraft; onDraftRef.current = onDraftChange; onFocusRef.current = onFocusInput;
 
   const micRef = useRef<MicPcmSession | null>(null);
   const unlockedCtxRef = useRef<AudioContext | null>(null);
+  const modelReadyRef = useRef<Promise<void> | null>(null);
   const chunksRef = useRef<Float32Array[]>([]);
-  const sampleCountRef = useRef(0);
-  const lastLiveSamplesRef = useRef(0);
-  const baseDraftRef = useRef('');
-  const liveTextRef = useRef('');
-  const sessionIdRef = useRef(0);
-  const timerRef = useRef<number | null>(null);
-  const liveLoopRef = useRef<number | null>(null);
+  const sampleCountRef = useRef(0), lastLiveSamplesRef = useRef(0), sessionIdRef = useRef(0);
+  const baseDraftRef = useRef(''), liveTextRef = useRef('');
+  const timerRef = useRef<number | null>(null), liveLoopRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
 
   const releasePendingCtx = useCallback(() => {
@@ -76,7 +64,9 @@ export function useAudioRecorder(
   const finishRecording = useCallback(() => {
     const sid = sessionIdRef.current;
     const chunks = chunksRef.current;
+    const readyPromise = modelReadyRef.current;
     chunksRef.current = [];
+    modelReadyRef.current = null;
     teardownCapture();
     if (!mountedRef.current) return;
     setLevels(IDLE_LEVELS);
@@ -87,33 +77,35 @@ export function useAudioRecorder(
       return;
     }
     setStatus('transcribing');
-    void localWhisperEngine.transcribe(pcm, true).then((finalText) => {
-      if (!mountedRef.current || sessionIdRef.current !== sid) return;
-      const chosen = finalText || liveTextRef.current;
-      if (chosen) { onDraftRef.current(joinDraft(baseDraftRef.current, chosen)); onFocusRef.current(); }
-      else setError('No speech detected in the recording.');
-    }).catch((err) => {
-      if (mountedRef.current && sessionIdRef.current === sid) setError(extractChatError(err));
-    }).finally(() => {
-      if (mountedRef.current && sessionIdRef.current === sid) setStatus('idle');
-    });
+    void (async () => {
+      try {
+        if (readyPromise) await readyPromise;
+        if (!mountedRef.current || sessionIdRef.current !== sid) return;
+        const finalText = await localWhisperEngine.transcribe(pcm, true);
+        if (!mountedRef.current || sessionIdRef.current !== sid) return;
+        const chosen = finalText || liveTextRef.current;
+        if (chosen) { onDraftRef.current(joinDraft(baseDraftRef.current, chosen)); onFocusRef.current(); }
+        else setError('No speech detected in the recording.');
+      } catch (err) {
+        if (mountedRef.current && sessionIdRef.current === sid) setError(extractChatError(err));
+      } finally {
+        if (mountedRef.current && sessionIdRef.current === sid) setStatus('idle');
+      }
+    })();
   }, [teardownCapture]);
 
   const beginCaptureWithModel = useCallback(async (modelStatus: WhisperModelStatus) => {
     const sid = ++sessionIdRef.current;
     setError(null);
     try {
-      if (!localWhisperEngine.isLoaded()) {
-        setStatus('loading');
-        await localWhisperEngine.ensureReady(modelStatus.modelId, modelStatus.baseUrl);
-        if (!mountedRef.current || sessionIdRef.current !== sid) return;
-      }
+      // Warm Moonshine in the background worker immediately while opening the mic without waiting.
+      const readyPromise = localWhisperEngine.isLoaded()
+        ? Promise.resolve()
+        : localWhisperEngine.ensureReady(modelStatus.modelId, modelStatus.baseUrl);
+      modelReadyRef.current = readyPromise;
 
       baseDraftRef.current = getDraftRef.current();
-      liveTextRef.current = '';
-      chunksRef.current = [];
-      sampleCountRef.current = 0;
-      lastLiveSamplesRef.current = 0;
+      liveTextRef.current = ''; chunksRef.current = []; sampleCountRef.current = 0; lastLiveSamplesRef.current = 0;
 
       const preUnlockedCtx = unlockedCtxRef.current;
       unlockedCtxRef.current = null;
@@ -130,14 +122,8 @@ export function useAudioRecorder(
       setElapsedSec(0);
       setStatus('recording');
 
-      timerRef.current = window.setInterval(() => {
-        const secs = Math.floor((Date.now() - startedAt) / 1000);
-        setElapsedSec(secs);
-        if (secs >= MAX_RECORDING_SECONDS) finishRecording();
-      }, 250);
-
-      liveLoopRef.current = window.setInterval(() => {
-        if (sessionIdRef.current !== sid || localWhisperEngine.isBusy()) return;
+      const pumpLivePartial = () => {
+        if (sessionIdRef.current !== sid || !localWhisperEngine.isLoaded() || localWhisperEngine.isBusy()) return;
         const count = sampleCountRef.current;
         if (count - lastLiveSamplesRef.current < TARGET_AUDIO_SAMPLE_RATE * 0.35) return;
         const windowPcm = concatFloat32Chunks(chunksRef.current, LIVE_WINDOW_SAMPLES);
@@ -148,8 +134,24 @@ export function useAudioRecorder(
           liveTextRef.current = partial;
           onDraftRef.current(joinDraft(baseDraftRef.current, partial));
         }).catch(() => {});
-      }, 650);
+      };
+
+      void readyPromise.then(() => {
+        if (mountedRef.current && sessionIdRef.current === sid) pumpLivePartial();
+      }).catch((err) => {
+        if (mountedRef.current && sessionIdRef.current === sid && micRef.current) {
+          teardownCapture(); setLevels(IDLE_LEVELS); setStatus('idle'); setError(extractChatError(err));
+        }
+      });
+
+      timerRef.current = window.setInterval(() => {
+        const secs = Math.floor((Date.now() - startedAt) / 1000);
+        setElapsedSec(secs);
+        if (secs >= MAX_RECORDING_SECONDS) finishRecording();
+      }, 250);
+      liveLoopRef.current = window.setInterval(pumpLivePartial, 650);
     } catch (err) {
+      modelReadyRef.current = null;
       teardownCapture();
       if (mountedRef.current && sessionIdRef.current === sid) {
         setStatus('idle');
@@ -167,16 +169,12 @@ export function useAudioRecorder(
     }
     const permStore = useAppPermissionsStore.getState();
     const alreadyAllowed = permStore.isAllowed('microphone');
-    // Unlock AudioContext synchronously if permission is already granted; otherwise wait for user approval first.
-    if (alreadyAllowed) {
-      releasePendingCtx();
-      unlockedCtxRef.current = createUnlockedAudioContext();
-    } else {
+    if (!alreadyAllowed) {
       const allowed = await permStore.requestPermission('microphone', 'AI Chat local voice dictation');
       if (!allowed || !mountedRef.current) return;
-      releasePendingCtx();
-      unlockedCtxRef.current = createUnlockedAudioContext();
     }
+    releasePendingCtx();
+    unlockedCtxRef.current = createUnlockedAudioContext();
     try {
       const st = await whisperModelClient.getStatus();
       setModelBytes(st.totalBytes);
@@ -219,20 +217,17 @@ export function useAudioRecorder(
     const prevStatus = status;
     sessionIdRef.current += 1;
     chunksRef.current = [];
+    modelReadyRef.current = null;
     teardownCapture();
     setLevels(IDLE_LEVELS);
     if (prevStatus === 'downloading') void whisperModelClient.cancelDownload();
-    if (prevStatus === 'recording' || prevStatus === 'transcribing') {
-      onDraftRef.current(baseDraftRef.current);
-    }
+    if (prevStatus === 'recording' || prevStatus === 'transcribing') onDraftRef.current(baseDraftRef.current);
     setStatus('idle');
   }, [status, teardownCapture]);
 
   useEffect(() => {
     if (status === 'idle') return;
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); cancelRecording(); }
-    };
+    const onEsc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); cancelRecording(); } };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
   }, [status, cancelRecording]);

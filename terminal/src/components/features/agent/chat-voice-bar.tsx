@@ -117,7 +117,7 @@ export function ChatVoiceBar({
             <span
               key={idx}
               style={{ height: `${Math.round((reducedMotion ? 0.35 : lvl) * 18)}px` }}
-              className="w-[2.5px] shrink-0 rounded-full bg-white/80 transition-[height] duration-75"
+              className="w-[2.5px] shrink-0 rounded-full bg-ink/75 transition-[height] duration-75"
             />
           ))}
         </div>
