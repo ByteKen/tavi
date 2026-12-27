@@ -120,23 +120,23 @@ export function ChatModelPicker({ onOpenSettings, compact = false, placement = '
         aria-haspopup="listbox"
         title={`${activeLabel} (${activePreset?.label ?? config.provider})`}
         className={cn(
-          'flex min-w-0 items-center justify-between gap-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/45 cursor-pointer',
+          'flex min-w-0 items-center justify-between gap-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
           compact
-            ? 'h-[30px] max-w-[250px] rounded-[8px] border border-transparent bg-transparent px-2.5 hover:border-white/12 hover:bg-white/[0.06]'
+            ? 'h-7 max-w-[210px] rounded-[7px] border border-transparent bg-transparent px-2 hover:bg-hover'
             : 'h-[28px] w-full rounded-[6px] border border-line bg-surface px-2 hover:border-line-focus',
         )}
       >
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-1.5">
           <AiModelAvatar model={config.model} provider={config.provider} size="sm" />
-          <span className={cn('truncate font-medium', compact ? 'text-[12.5px] text-ink' : 'font-num text-[11.5px] text-ink')}>{activeLabel}</span>
+          <span className={cn('truncate font-medium', compact ? 'text-[12px] text-ink' : 'font-num text-[11.5px] text-ink')}>{activeLabel}</span>
           {effortBadge && (
-            <span className="shrink-0 rounded-[4px] bg-white/[0.08] px-1.5 py-0.5 text-[10px] font-medium leading-none text-ink-secondary">
+            <span className="shrink-0 rounded-[4px] border border-line/70 bg-surface/60 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-ink-muted">
               {effortBadge}
             </span>
           )}
           <StatusDot tone={activeReady ? 'bull' : 'muted'} />
         </span>
-        <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-ink-muted transition-transform', isUp !== open && 'rotate-180')} />
+        <ChevronDown className={cn('h-3 w-3 shrink-0 text-ink-muted transition-transform', isUp !== open && 'rotate-180')} />
       </button>
 
       {typeof document !== 'undefined' && createPortal(

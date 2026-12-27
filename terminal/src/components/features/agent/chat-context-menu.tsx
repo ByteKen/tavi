@@ -57,8 +57,7 @@ export function ChatContextMenu({ menu, onClose, onQuoteReply }: ChatContextMenu
   const quoteSource = menu.selection || menu.messageContent || '';
   const handleQuote = () => {
     if (!quoteSource || !onQuoteReply) return;
-    const clipped = quoteSource.trim().replace(/\s+/g, ' ').slice(0, 180);
-    onQuoteReply(`> ${clipped}\n\n`);
+    onQuoteReply(quoteSource);
     onClose();
   };
 

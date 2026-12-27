@@ -120,6 +120,7 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  quotedReply?: string;
   tsUtc: string;
   provider?: AiProviderId;
   model?: string;

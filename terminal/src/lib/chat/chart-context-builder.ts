@@ -7,6 +7,7 @@ import { useBacktestStore } from '@/stores/backtest-state';
 import { useDrawingStore } from '@/stores/drawing-state';
 import { useEconomicCalendarStore } from '@/stores/economic-calendar-state';
 import { useIndicatorSettingsStore } from '@/stores/indicator-settings-state';
+import { isLivePaperModeActive, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { getEffectiveChartBars, useReplayStore } from '@/stores/replay-state';
 import { useScriptStore } from '@/stores/script-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
@@ -70,10 +71,18 @@ export function buildActiveChartContextSummary(): string {
   const symAlerts = alerts.filter((a) => a.symbol === ws.symbol && a.enabled);
   lines.push(`- Drawings on ${ws.symbol}: ${symDrawings.length} total (${pinnedDrawings.length} pinned to agent) | Active alerts: ${symAlerts.length}`);
 
-  // Open positions & pending orders
-  const symPos = ws.positions.filter((p) => p.symbol === ws.symbol);
-  const symPend = ws.pendingOrders.filter((o) => o.symbol === ws.symbol);
-  if (symPos.length > 0 || symPend.length > 0) {
+  // Open positions & pending orders (MT5 or Live Paper Account)
+  const paperAcct = isLivePaperModeActive() ? usePaperTradingStore.getState().account : null;
+  const srcPos = paperAcct ? paperAcct.positions : ws.positions;
+  const srcPend = paperAcct ? paperAcct.pendingOrders : ws.pendingOrders;
+  const symPos = srcPos.filter((p) => p.symbol === ws.symbol);
+  const symPend = srcPend.filter((o) => o.symbol === ws.symbol);
+  if (paperAcct) {
+    const posStr = symPos
+      .map((p) => `${p.side} ${p.lots} @ ${p.entry.toFixed(prec)} (SL=${p.sl > 0 ? p.sl.toFixed(prec) : 'none'}, TP=${p.tp > 0 ? p.tp.toFixed(prec) : 'none'})`)
+      .join('; ');
+    lines.push(`- Paper Account on ${ws.symbol}: Balance=$${paperAcct.balance.toFixed(2)}, ${symPos.length} open [${posStr || 'none'}], ${symPend.length} pending`);
+  } else if (symPos.length > 0 || symPend.length > 0) {
     const posStr = symPos
       .map((p) => `${p.side} ${p.lots} @ ${p.entry.toFixed(prec)} (SL=${p.sl > 0 ? p.sl.toFixed(prec) : 'none'}, TP=${p.tp > 0 ? p.tp.toFixed(prec) : 'none'})`)
       .join('; ');

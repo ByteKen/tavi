@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { KeyRound, SquarePen, X } from 'lucide-react';
+import { CornerDownRight, KeyRound, SquarePen, X } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { extractImageFileFromTransfer, imageFileToPngAttachment } from '@/lib/chat/chat-image-utils';
 import { cn } from '@/lib/utils';
@@ -16,6 +16,7 @@ interface ChatComposerProps {
   layoutMode: 'centered' | 'docked';
   showNewChat?: boolean;
   draft: string;
+  quotedReply?: string | null;
   symbol: string;
   timeframe: string;
   modelName: string;
@@ -26,6 +27,7 @@ interface ChatComposerProps {
   loopRunning?: boolean;
   attachedImage: AttachedChatImage | null;
   onDraftChange: (v: string) => void;
+  onClearQuote?: () => void;
   onSend: () => void;
   onStop: () => void;
   onNewChat?: () => void;
@@ -56,6 +58,10 @@ export function ChatComposer(p: ChatComposerProps) {
   });
 
   useEffect(() => {
+    if (p.quotedReply) focusTextarea();
+  }, [p.quotedReply, focusTextarea]);
+
+  useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
@@ -74,9 +80,15 @@ export function ChatComposer(p: ChatComposerProps) {
   };
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.handleSlashKeyDown(e)) return;
-    if (e.key === 'Backspace' && !p.draft && slash.attachedIds.length > 0) {
-      slash.detachSkill(slash.attachedIds[slash.attachedIds.length - 1]);
-      return;
+    if (e.key === 'Backspace' && !p.draft) {
+      if (slash.attachedIds.length > 0) {
+        slash.detachSkill(slash.attachedIds[slash.attachedIds.length - 1]);
+        return;
+      }
+      if (p.quotedReply && p.onClearQuote) {
+        p.onClearQuote();
+        return;
+      }
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault();
@@ -98,10 +110,10 @@ export function ChatComposer(p: ChatComposerProps) {
   const canSend = !p.needsKey && !p.streaming && voice.status === 'idle' && (Boolean(p.draft.trim()) || Boolean(p.attachedImage));
   const inlineErr = imgErr ?? voice.error;
   const placeholder = p.needsKey
-    ? `Configure ${p.providerLabel} key in Settings…`
+    ? `Configure ${p.providerLabel} key in Settings...`
     : p.loopRunning
-      ? 'Backtest Loop running — click Stop to cancel…'
-      : isCentered ? `Ask ${p.modelName} about ${p.symbol} ${p.timeframe}… (/ for skills)` : `Reply to ${p.modelName}…`;
+      ? 'Backtest Loop running. Click Stop to cancel...'
+      : isCentered ? `Ask about ${p.symbol} ${p.timeframe}...` : `Follow up on ${p.symbol}...`;
 
   return (
     <div
@@ -109,7 +121,7 @@ export function ChatComposer(p: ChatComposerProps) {
       onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
-      className={cn('shrink-0', isCentered ? 'w-full' : 'border-t border-white/[0.06] bg-surface px-3 pb-3 pt-2')}
+      className={cn('shrink-0', isCentered ? 'w-full' : 'border-t border-line/70 bg-surface px-3 pb-3 pt-2')}
     >
       <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; void ingestImageFile(f); }} />
 
@@ -120,34 +132,21 @@ export function ChatComposer(p: ChatComposerProps) {
         </div>
       )}
 
-      <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
-        {!isCentered && p.showNewChat && p.onNewChat && (
-          <button type="button" onClick={p.onNewChat} disabled={p.streaming} title="Start a new chat (current chat is saved)" className="inline-flex items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 text-[11.5px] font-medium text-ink-muted transition-colors hover:bg-white/[0.05] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/45 disabled:opacity-35 cursor-pointer">
-            <SquarePen className="h-3.5 w-3.5" />
+      {!isCentered && p.showNewChat && p.onNewChat && (
+        <div className="mb-1.5 flex items-center px-0.5">
+          <button type="button" onClick={p.onNewChat} disabled={p.streaming} title="Start a new chat (current chat is saved)" className="inline-flex items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-ink-muted transition-colors hover:bg-hover hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:opacity-35 cursor-pointer">
+            <SquarePen className="h-3 w-3" />
             <span>New chat</span>
           </button>
-        )}
-        <button
-          type="button" disabled={p.needsKey || p.streaming}
-          aria-label="Open slash commands and skills (/)" aria-expanded={slash.slashOpen}
-          title="Attach Agent Skill or run /loop (or type /)"
-          onClick={slash.toggleManualSlash}
-          className={cn(
-            'ml-auto inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/45 disabled:opacity-35 cursor-pointer',
-            slash.slashOpen || slash.attachedIds.length > 0 ? 'bg-sky-400/12 text-sky-200' : 'text-ink-muted hover:bg-white/[0.05] hover:text-white',
-          )}
-        >
-          <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] border border-current/25 font-num text-[10px] font-semibold leading-none">/</span>
-          <span>Command{slash.attachedIds.length > 0 ? ` (${slash.attachedIds.length})` : ''}</span>
-        </button>
-      </div>
+        </div>
+      )}
 
       <motion.div
         data-chat-composer-box=""
         layoutId={reducedMotion ? undefined : 'tavi-chat-composer'}
         transition={reducedMotion ? { duration: 0 } : COMPOSER_SPRING}
         className={cn(
-          'relative rounded-[14px] border bg-elevated p-2.5 shadow-[0_10px_28px_rgba(0,0,0,0.34)] transition-colors',
+          'relative rounded-[12px] border bg-elevated px-3 pb-2.5 pt-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.28)] transition-colors',
           dragOver ? 'border-line-focus bg-hover' : 'border-line focus-within:border-line-focus',
         )}
       >
@@ -160,6 +159,29 @@ export function ChatComposer(p: ChatComposerProps) {
         />
 
         <ChatSkillPills skills={slash.attachedSkills} onRemove={slash.detachSkill} />
+
+        {p.quotedReply && (
+          <div
+            role="region"
+            aria-label="Quoted message"
+            className="mb-1.5 flex items-center gap-1.5 border-b border-line/45 px-0.5 pb-1.5 select-none"
+          >
+            <CornerDownRight className="h-3 w-3 shrink-0 text-ink-muted/65" />
+            <span className="min-w-0 flex-1 truncate text-[11px] leading-snug text-ink-muted">
+              {p.quotedReply}
+            </span>
+            {p.onClearQuote && (
+              <button
+                type="button"
+                onClick={p.onClearQuote}
+                aria-label="Remove quote"
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] text-ink-muted/65 transition-colors hover:bg-hover hover:text-ink-secondary cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        )}
 
         {p.attachedImage && (
           <ChatImagePreview image={p.attachedImage} onRetakeChart={handleCaptureChart} onRemove={() => p.onAttachImage(null)} />
@@ -175,13 +197,15 @@ export function ChatComposer(p: ChatComposerProps) {
           ref={textareaRef} rows={1} value={p.draft} disabled={p.needsKey}
           onChange={(e) => { slash.clearDismissed(); p.onDraftChange(e.target.value); }} onKeyDown={handleKeyDown} onPaste={handlePaste}
           placeholder={placeholder}
-          className="min-h-[38px] max-h-[132px] w-full resize-none bg-transparent px-1 py-1 text-[13.5px] leading-[1.48] text-ink placeholder:text-ink-muted outline-none disabled:opacity-50"
+          className="min-h-[38px] max-h-[132px] w-full resize-none bg-transparent px-0.5 py-0.5 text-[13px] leading-[1.48] text-ink placeholder:text-ink-muted/85 outline-none disabled:opacity-50"
         />
 
         <ChatComposerToolbar
           placement={isCentered ? 'down' : 'up'}
           hasAttachment={Boolean(p.attachedImage)}
           isChartAttached={p.attachedImage?.source === 'chart'}
+          slashOpen={slash.slashOpen}
+          attachedSkillCount={slash.attachedIds.length}
           needsKey={p.needsKey}
           streaming={p.streaming}
           canSend={canSend}
@@ -191,6 +215,7 @@ export function ChatComposer(p: ChatComposerProps) {
           voiceDownloadPct={voice.downloadPct}
           voiceModelBytes={voice.modelBytes}
           voiceLevels={voice.levels}
+          onToggleSlash={slash.toggleManualSlash}
           onPickImage={() => fileRef.current?.click()}
           onCaptureChart={handleCaptureChart}
           onOpenSettings={p.onOpenSettings}

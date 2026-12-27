@@ -1,5 +1,6 @@
 import { ArrowUp, Mic, Square } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { cn } from '@/lib/utils';
 import { ChatAttachMenu } from './chat-attach-menu';
 import { ChatModelPicker } from './chat-model-picker';
 import { ChatVoiceBar } from './chat-voice-bar';
@@ -11,6 +12,8 @@ interface ChatComposerToolbarProps {
   placement: 'up' | 'down';
   hasAttachment: boolean;
   isChartAttached: boolean;
+  slashOpen: boolean;
+  attachedSkillCount: number;
   needsKey: boolean;
   streaming: boolean;
   canSend: boolean;
@@ -20,6 +23,7 @@ interface ChatComposerToolbarProps {
   voiceDownloadPct: number;
   voiceModelBytes: number;
   voiceLevels: readonly number[];
+  onToggleSlash: () => void;
   onPickImage: () => void;
   onCaptureChart: () => void;
   onOpenSettings: () => void;
@@ -35,6 +39,8 @@ export function ChatComposerToolbar({
   placement,
   hasAttachment,
   isChartAttached,
+  slashOpen,
+  attachedSkillCount,
   needsKey,
   streaming,
   canSend,
@@ -44,6 +50,7 @@ export function ChatComposerToolbar({
   voiceDownloadPct,
   voiceModelBytes,
   voiceLevels,
+  onToggleSlash,
   onPickImage,
   onCaptureChart,
   onOpenSettings,
@@ -55,7 +62,7 @@ export function ChatComposerToolbar({
   onStop,
 }: ChatComposerToolbarProps) {
   return (
-    <div className="relative mt-1.5 flex items-center justify-between gap-1.5 pt-1.5">
+    <div className="relative mt-2 flex items-center justify-between gap-1.5 border-t border-line/50 pt-2">
       {voiceStatus !== 'idle' ? (
         <AnimatePresence mode="wait" initial={false}>
           <ChatVoiceBar
@@ -72,7 +79,7 @@ export function ChatComposerToolbar({
         </AnimatePresence>
       ) : (
         <>
-          <div className="flex min-w-0 flex-1 items-center gap-1">
+          <div className="flex min-w-0 flex-1 items-center gap-0.5">
             <ChatAttachMenu
               placement={placement}
               hasAttachment={hasAttachment}
@@ -80,20 +87,37 @@ export function ChatComposerToolbar({
               onPickImage={onPickImage}
               onCaptureChart={onCaptureChart}
             />
+            <button
+              type="button"
+              disabled={needsKey || streaming}
+              aria-label="Open slash commands and skills (/)"
+              aria-expanded={slashOpen}
+              title="Slash commands & skills (/)"
+              onClick={onToggleSlash}
+              className={cn(
+                'inline-flex h-7 min-w-[28px] shrink-0 items-center justify-center gap-1 rounded-[7px] px-1.5 font-num text-[11.5px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:opacity-35 cursor-pointer',
+                slashOpen || attachedSkillCount > 0
+                  ? 'bg-hover text-ink ring-1 ring-inset ring-line-focus/70'
+                  : 'text-ink-secondary hover:bg-hover hover:text-ink',
+              )}
+            >
+              <span>/</span>
+              {attachedSkillCount > 0 && <span className="text-[10px]">{attachedSkillCount}</span>}
+            </button>
             <ChatModelPicker compact placement={placement} onOpenSettings={onOpenSettings} />
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
             {!streaming && (
               <button
                 type="button"
                 disabled={needsKey}
                 onClick={onStartVoice}
                 aria-label="Record audio (local Moonshine Base)"
-                title="Record audio (live local Moonshine Base · English · offline)"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-ink-secondary transition-colors hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/45 disabled:opacity-35 cursor-pointer"
+                title="Voice dictation (local offline Moonshine Base)"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-ink-secondary transition-colors hover:bg-hover hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:opacity-35 cursor-pointer"
               >
-                <Mic className="h-4 w-4" />
+                <Mic className="h-3.5 w-3.5" />
               </button>
             )}
             <AnimatePresence mode="wait" initial={false}>
@@ -103,9 +127,9 @@ export function ChatComposerToolbar({
                   initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.85, opacity: 0 }}
                   whileTap={reducedMotion ? undefined : { scale: 0.9 }} transition={CTA_SPRING}
                   onClick={onStop} aria-label="Stop generation" title="Stop generation"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-white text-black transition-colors hover:bg-bear hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60 cursor-pointer"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-ink text-surface transition-colors hover:bg-bear hover:text-white focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"
                 >
-                  <Square className="h-3 w-3 fill-current" />
+                  <Square className="h-2.5 w-2.5 fill-current" />
                 </motion.button>
               ) : (
                 <motion.button
@@ -113,9 +137,9 @@ export function ChatComposerToolbar({
                   initial={{ scale: 0.85, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.85, opacity: 0 }}
                   whileTap={reducedMotion ? undefined : { scale: 0.9 }} transition={CTA_SPRING}
                   disabled={!canSend} onClick={onSend} aria-label="Send message" title="Send message (Enter)"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-white text-black transition-colors hover:bg-neutral-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/60 disabled:bg-white/10 disabled:text-ink-muted cursor-pointer"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-ink text-surface transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:bg-hover disabled:text-ink-muted cursor-pointer"
                 >
-                  <ArrowUp className="h-4 w-4 stroke-[2.25]" />
+                  <ArrowUp className="h-3.5 w-3.5 stroke-[2.25]" />
                 </motion.button>
               )}
             </AnimatePresence>

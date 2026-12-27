@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { formatAiModelDisplayName } from '@/lib/chat/ai-model-meta';
+import { formatQuotedExcerpt } from '@/lib/chat/chat-followup-utils';
 import { useBacktestLoopStore } from '@/stores/backtest-loop-state';
 import { useChatSkillsStore } from '@/stores/chat-skills-state';
 import { useChatStore } from '@/stores/chat-state';
 import { useEconomicCalendarStore } from '@/stores/economic-calendar-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
-import { ChatActionDock } from './chat-action-dock';
+import { ChatActionDock, collectPendingDockItems } from './chat-action-dock';
 import { ChatComposer } from './chat-composer';
 import { ChatContextMenu } from './chat-context-menu';
 import { ChatEmptyHero } from './chat-empty-hero';
@@ -40,6 +41,7 @@ export function AgentChatView() {
   const chat = useChatStore.getState();
 
   const [draft, setDraft] = useState('');
+  const [quotedReply, setQuotedReply] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<ChatContextMenuState | null>(null);
   const [skillModal, setSkillModal] = useState<{ open: boolean; skill?: AgentSkill | null }>({ open: false });
   const openAiSettings = useCallback(() => openSettingsModal('ai'), [openSettingsModal]);
@@ -61,6 +63,9 @@ export function AgentChatView() {
   const activeModelName = formatAiModelDisplayName(config.model, config.provider);
   const isEmpty = messages.length === 0;
 
+  const activeThreadId = useChatStore((s) => s.activeThreadId);
+  useEffect(() => { setQuotedReply(null); }, [activeThreadId]);
+
   const handleSend = () => {
     if ((!draft.trim() && !attachedImage) || agentBusy || needsKey) return;
     let text = draft;
@@ -73,30 +78,39 @@ export function AgentChatView() {
         text = slashLead[2]?.trim() || `Run /${skill.slug} on ${symbol} ${timeframe}.`;
       }
     }
+    const cite = quotedReply;
     setDraft('');
+    setQuotedReply(null);
     feed.pinToBottom();
-    void chat.sendMessage(text);
+    void chat.sendMessage(text, { quotedReply: cite });
   };
 
   const handleQuickPrompt = useCallback((prompt: string) => {
     if (agentBusy || needsKey) return;
+    setQuotedReply(null);
     feed.pinToBottom();
     void useChatStore.getState().sendMessage(prompt);
   }, [agentBusy, needsKey, feed]);
 
-  const handleQuoteReply = useCallback((quoted: string) => {
-    setDraft((prev) => (prev ? `${quoted}${prev}` : quoted));
+  const handleQuoteReply = useCallback((rawText: string) => {
+    const clean = formatQuotedExcerpt(rawText);
+    if (clean) setQuotedReply(clean);
   }, []);
 
   const composerShared = {
-    draft, symbol, timeframe, modelName: activeModelName, providerLabel: activePreset?.label ?? config.provider,
+    draft, quotedReply, symbol, timeframe, modelName: activeModelName, providerLabel: activePreset?.label ?? config.provider,
     needsKey, hydrated, streaming: agentBusy, loopRunning: aiLoopRunning, attachedImage,
-    onDraftChange: setDraft, onSend: handleSend, onStop: () => void chat.stopStream(),
+    onDraftChange: setDraft, onClearQuote: () => setQuotedReply(null), onSend: handleSend, onStop: () => void chat.stopStream(),
     onCaptureChart: chat.captureChartAttachment, onAttachImage: chat.setAttachedImage,
     onOpenSettings: openAiSettings, onOpenSkillModal: openSkillModal,
   };
   const latestThread = threads[0] ?? null;
   const latestAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id ?? null;
+  const hasPendingDock = useMemo(
+    () => collectPendingDockItems(messages, symbol, timeframe, streaming ? activeRequestId : null).length > 0,
+    [messages, symbol, timeframe, streaming, activeRequestId],
+  );
+  const canSendFollowUp = !agentBusy && !needsKey && !hasPendingDock;
 
   return (
     <LayoutGroup id="tavi-chat">
@@ -146,6 +160,7 @@ export function AgentChatView() {
                     onOpenAiSettings={openAiSettings}
                     onContextMenuRequest={handleContextMenuRequest}
                     onQuoteReply={handleQuoteReply}
+                    onSendFollowUp={canSendFollowUp ? handleQuickPrompt : undefined}
                     onSubmitQuestionAnswer={chat.submitQuestionAnswer}
                     onRevealTick={feed.followIfPinned}
                   />

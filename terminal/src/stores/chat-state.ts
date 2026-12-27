@@ -43,7 +43,7 @@ interface ChatStore {
   saveApiKey: (provider: AiProviderId, key: string) => Promise<AiProviderKeyStatus>;
   deleteApiKey: (provider: AiProviderId) => Promise<AiProviderKeyStatus>;
   testConnection: (overrideConfig?: AiChatConfig, overrideKey?: string) => Promise<AiConnectionTestResult>;
-  sendMessage: (prompt: string) => Promise<void>;
+  sendMessage: (prompt: string, opts?: { quotedReply?: string | null }) => Promise<void>;
   upsertLoopActivityStep: (requestId: string, patch: LoopActivityStepPatch) => void;
   finishLoopChatTurn: (requestId: string, opts: LoopChatFinishOptions) => void;
   submitQuestionAnswer: (submission: ChatQuestionSubmission) => Promise<void>;
@@ -136,7 +136,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     removeCustomModel: (provider, model) => { const s = get(); const next = removeSavedCustomModel(s.savedCustomModels, provider, model); if (next !== s.savedCustomModels) set({ savedCustomModels: next }); },
     testConnection: async (overrideConfig, overrideKey) => { const target = overrideConfig ?? get().config; const res = await chatClient.testConnection(target, overrideKey); if (res.ok) get().rememberVerifiedModel(target.provider, target.model); return res; },
 
-    sendMessage: async (rawPrompt) => {
+    sendMessage: async (rawPrompt, opts) => {
       const pendingImage = get().attachedImage;
       const prompt = rawPrompt.trim() || (pendingImage ? 'Analyze this image.' : '');
       if (!prompt || get().streaming || useBacktestLoopStore.getState().isAiLoopRunning()) return;
@@ -146,7 +146,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       const tz = resolveActiveChartTimezone(getBrokerOffsetSec());
       const threadId = get().activeThreadId ?? createThreadId();
       const turn = buildOutgoingChatTurn({
-        prompt, symbol: ws.symbol, timeframe: ws.timeframe, config: get().config,
+        prompt, quotedReply: opts?.quotedReply ?? null, symbol: ws.symbol, timeframe: ws.timeframe, config: get().config,
         priorMessages: get().messages, pendingImage,
         attachedSkills: useChatSkillsStore.getState().getAttachedSkills(),
         replayActive: useReplayStore.getState().status === 'active',

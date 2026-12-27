@@ -52,10 +52,10 @@ export function ChatAttachMenu({
         aria-label="Attach image or capture chart view"
         title="Attach image or capture chart view"
         className={cn(
-          'flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/45 cursor-pointer',
+          'flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] border transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
           hasAttachment || open
-            ? 'border-white/75 bg-white text-black'
-            : 'border-white/12 bg-white/[0.04] text-ink-secondary hover:border-white/25 hover:bg-white/[0.09] hover:text-white',
+            ? 'border-line-focus bg-ink text-surface'
+            : 'border-transparent bg-transparent text-ink-secondary hover:bg-hover hover:text-ink',
         )}
       >
         <Plus className={cn('h-3.5 w-3.5 transition-transform duration-150', open && 'rotate-45')} />

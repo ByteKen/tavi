@@ -1,12 +1,14 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Camera, Check, Copy, Image as ImageIcon, Quote } from 'lucide-react';
+import { AlertCircle, Camera, Check, Copy, CornerDownRight, Image as ImageIcon, Quote } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { formatAiModelDisplayName } from '@/lib/chat/ai-model-meta';
 import { extractStreamingCodePreview, stripOpenTrailingCodeFence } from '@/lib/chat/chat-activity-utils';
+import { parseFollowUpSuggestions } from '@/lib/chat/chat-followup-utils';
 import { parseMessageBlocks } from '@/lib/chat/chat.types';
 import { cn } from '@/lib/utils';
 import { AiModelAvatar } from './ai-model-avatar';
 import { ChatActivityTimeline } from './chat-activity-timeline';
+import { ChatFollowUpChips } from './chat-followup-chips';
 import { CodeBlockCard, FormattedTextBlock } from './chat-message-blocks';
 import { ChatPlanReceipt } from './chat-plan-card';
 import { ChatQuestionCard } from './chat-question-card';
@@ -29,6 +31,7 @@ interface ChatMessageItemProps {
   onOpenAiSettings: () => void;
   onContextMenuRequest: (menu: ChatContextMenuState) => void;
   onQuoteReply?: (quoted: string) => void;
+  onSendFollowUp?: (prompt: string) => void;
   onSubmitQuestionAnswer?: (submission: ChatQuestionSubmission) => void;
   onRevealTick?: () => void;
 }
@@ -36,19 +39,10 @@ interface ChatMessageItemProps {
 const MSG_SPRING = { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.78 };
 
 export const ChatMessageItem = memo(function ChatMessageItem({
-  message,
-  fallbackProvider,
-  fallbackModel,
-  activeSymbol,
-  activeTimeframe,
-  isStreaming,
-  isLatestAssistant = false,
-  animateEntrance = false,
-  onOpenAiSettings,
-  onContextMenuRequest,
-  onQuoteReply,
-  onSubmitQuestionAnswer,
-  onRevealTick,
+  message, fallbackProvider, fallbackModel, activeSymbol, activeTimeframe,
+  isStreaming, isLatestAssistant = false, animateEntrance = false,
+  onOpenAiSettings, onContextMenuRequest, onQuoteReply, onSendFollowUp,
+  onSubmitQuestionAnswer, onRevealTick,
 }: ChatMessageItemProps) {
   const reducedMotion = useReducedMotion();
   const [copiedMsg, setCopiedMsg] = useState(false);
@@ -59,12 +53,23 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const [scriptSettled, setScriptSettled] = useState(!wasLiveRef.current || Boolean(reducedMotion));
   const handleScriptComplete = useCallback(() => setScriptSettled(true), []);
 
+  const parsedFollowUps = isUser
+    ? { cleanContent: message.content, contentWithoutTrailingOffer: message.content, suggestions: [] as string[], source: 'none' as const }
+    : parseFollowUpSuggestions(message.content);
+  const visibleMessageText = parsedFollowUps.cleanContent;
   const hasPendingQuestion = Boolean(message.questions?.some((q) => q.status === 'pending'));
-  const hasCodePreview = !isUser && Boolean(extractStreamingCodePreview(message.content)?.rawBody.trim());
+  const hasCodePreview = !isUser && Boolean(extractStreamingCodePreview(visibleMessageText)?.rawBody.trim());
   useEffect(() => { if (isStreaming && hasCodePreview && scriptSettled) setScriptSettled(false); }, [isStreaming, hasCodePreview, scriptSettled]);
   const holdForScript = !isUser && wasLiveRef.current && hasCodePreview && !scriptSettled && !reducedMotion && !message.error;
   const hideResultWhileWorking = !isUser && (isStreaming || holdForScript) && !hasPendingQuestion;
-  const targetContent = hideResultWhileWorking ? '' : isStreaming && !isUser ? stripOpenTrailingCodeFence(message.content) : message.content;
+  const willRenderFollowUps = Boolean(
+    isLatestAssistant && !isStreaming && !holdForScript && !hasPendingQuestion && !message.error
+    && onSendFollowUp && parsedFollowUps.suggestions.length > 0,
+  );
+  const displaySourceText = willRenderFollowUps && parsedFollowUps.source === 'prose'
+    ? parsedFollowUps.contentWithoutTrailingOffer
+    : visibleMessageText;
+  const targetContent = hideResultWhileWorking ? '' : isStreaming && !isUser ? stripOpenTrailingCodeFence(visibleMessageText) : displaySourceText;
   const { displayedContent, isRevealing } = useSmoothStreamReveal({
     content: targetContent,
     isStreaming: (isStreaming || holdForScript) && !isUser,
@@ -77,30 +82,23 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const msgSymbol = message.symbol ?? activeSymbol; const msgTimeframe = message.timeframe ?? activeTimeframe;
   const aiLabel = formatAiModelDisplayName(msgModel, msgProvider);
   const animateContent = !isUser && (animateEntrance || isRevealing);
-  const canShowActions = !isRevealing && message.content.trim().length > 0;
+  const canShowActions = !isRevealing && visibleMessageText.trim().length > 0;
   const canShowTickets = !hideResultWhileWorking && !isRevealing && Boolean(message.ticketSuggestions?.some((t) => t.status !== 'pending'));
   const canShowPlans = !hideResultWhileWorking && !isRevealing && Boolean(message.chartPlans?.some((p) => p.status !== 'pending'));
   const canShowWatches = !hideResultWhileWorking && !isRevealing && Boolean(message.watchSuggestions?.some((w) => w.status !== 'pending'));
+  const canShowFollowUps = willRenderFollowUps && !isRevealing;
 
   const handleCopyMessage = async () => {
-    try {
-      await navigator.clipboard.writeText(message.content);
-      setCopiedMsg(true);
-      window.setTimeout(() => setCopiedMsg(false), 1400);
-    } catch { /* clipboard unavailable */ }
+    try { await navigator.clipboard.writeText(visibleMessageText); setCopiedMsg(true); window.setTimeout(() => setCopiedMsg(false), 1400); } catch { /* clipboard unavailable */ }
   };
-
   const handleQuote = () => {
-    if (!onQuoteReply || !message.content.trim()) return;
-    const clipped = message.content.trim().replace(/\s+/g, ' ').slice(0, 180);
-    onQuoteReply(`> ${clipped}\n\n`);
+    if (!onQuoteReply || !visibleMessageText.trim()) return;
+    onQuoteReply(visibleMessageText);
   };
-
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
+    e.preventDefault(); e.stopPropagation();
     const selection = window.getSelection()?.toString().trim() ?? '';
-    onContextMenuRequest({ x: e.clientX, y: e.clientY, selection, messageContent: message.content || undefined, messageEl: bodyRef.current, isAssistant: !isUser });
+    onContextMenuRequest({ x: e.clientX, y: e.clientY, selection, messageContent: visibleMessageText || undefined, messageEl: bodyRef.current, isAssistant: !isUser });
   };
 
   const Wrapper = animateEntrance ? motion.div : 'div';
@@ -124,6 +122,12 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               alt={message.imageName || 'Attached image'}
               className="mb-2 max-h-[150px] w-auto rounded-[6px] border border-white/15 object-contain"
             />
+          )}
+          {message.quotedReply && (
+            <div className="mb-1.5 flex items-center gap-1.5 border-b border-line/40 pb-1.5 text-[11px] leading-snug text-ink-muted select-none">
+              <CornerDownRight className="h-3 w-3 shrink-0 opacity-60" />
+              <span className="min-w-0 flex-1 truncate">{message.quotedReply}</span>
+            </div>
           )}
           <div className="whitespace-pre-wrap break-words">{message.content}</div>
           {(message.hasChartPng || message.symbol || (message.attachedSkills?.length ?? 0) > 0) && (
@@ -213,6 +217,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
       {canShowPlans && message.chartPlans?.map((cp) => <ChatPlanReceipt key={cp.callId} record={cp} />)}
       {canShowTickets && message.ticketSuggestions?.map((ts) => <ChatTicketReceipt key={ts.callId} requestId={message.id} record={ts} />)}
       {canShowWatches && message.watchSuggestions?.map((ws) => <ChatWatchReceipt key={ws.callId} record={ws} />)}
+      {canShowFollowUps && onSendFollowUp && (
+        <ChatFollowUpChips suggestions={parsedFollowUps.suggestions} onSelect={onSendFollowUp} />
+      )}
 
       {canShowActions && (
         <div className={cn('mt-0.5 flex items-center gap-1 transition-opacity duration-150', copiedMsg ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100')}>

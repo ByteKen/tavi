@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Sparkles } from 'lucide-react';
+import { getSyncCachedBrandLogo, invalidateBrandLogo, loadBrandLogoOnce } from '@/lib/brand-logo-cache';
+import { isTauriRuntime } from '@/lib/bridge/mt5-client';
 import {
   getAiBrandIconSpec,
   isAiIconUrlFailed,
@@ -20,19 +22,10 @@ interface AiModelAvatarProps {
   className?: string;
 }
 
-const PILL_SIZE = {
-  xs: 'h-4 w-4',
-  sm: 'h-[18px] w-[18px]',
-  md: 'h-5 w-5',
-} as const;
+const PILL_SIZE = { xs: 'h-4 w-4', sm: 'h-[18px] w-[18px]', md: 'h-5 w-5' } as const;
+const IMG_SIZE = { xs: 'h-3 w-3', sm: 'h-3.5 w-3.5', md: 'h-4 w-4' } as const;
 
-const IMG_SIZE = {
-  xs: 'h-3 w-3',
-  sm: 'h-3.5 w-3.5',
-  md: 'h-4 w-4',
-} as const;
-
-/** Fetches official AI product SVG logos from jsDelivr with instant offline fallback. */
+/** Displays AI brand logos via the unified Rust disk cache (with browser-preview CDN + offline Sparkles fallback). */
 export function AiModelAvatar({
   model,
   provider,
@@ -43,42 +36,60 @@ export function AiModelAvatar({
 }: AiModelAvatarProps) {
   const brand = resolveAiBrand(model, provider);
   const spec = getAiBrandIconSpec(brand);
-  const [idx, setIdx] = useState(0);
+  const [cachedUri, setCachedUri] = useState<string | null>(() => (brand === 'generic' ? null : getSyncCachedBrandLogo(brand) ?? null));
+  const [cdnIdx, setCdnIdx] = useState(() => {
+    const first = spec.urls.findIndex((u) => !isAiIconUrlFailed(u));
+    return first >= 0 ? first : spec.urls.length;
+  });
 
   useEffect(() => {
-    const firstValid = spec.urls.findIndex((u) => !isAiIconUrlFailed(u));
-    setIdx(firstValid >= 0 ? firstValid : spec.urls.length);
+    const first = spec.urls.findIndex((u) => !isAiIconUrlFailed(u));
+    setCdnIdx(first >= 0 ? first : spec.urls.length);
+    if (brand === 'generic') { setCachedUri(null); return; }
+
+    const syncHit = getSyncCachedBrandLogo(brand);
+    if (syncHit !== undefined) { setCachedUri(syncHit); return; }
+    setCachedUri(null);
+    let alive = true;
+    void loadBrandLogoOnce(brand).then((uri) => {
+      if (alive && uri) setCachedUri(uri);
+    });
+    return () => { alive = false; };
   }, [brand, spec.urls.length]);
 
-  const activeUrl = idx < spec.urls.length ? spec.urls[idx] : null;
+  const fallbackUrl = !isTauriRuntime() && cdnIdx < spec.urls.length ? spec.urls[cdnIdx] : null;
+  const activeSrc = cachedUri ?? fallbackUrl;
+  const isSvgSrc = Boolean(activeSrc && (activeSrc.startsWith('data:image/svg+xml') || activeSrc.endsWith('.svg')));
   const imgCls = cn(
     IMG_SIZE[size],
     'shrink-0 object-contain select-none',
-    spec.monochrome && !onLightBg && 'brightness-0 invert',
-    spec.monochrome && onLightBg && 'brightness-0',
+    spec.monochrome && isSvgSrc && !onLightBg && 'brightness-0 invert',
+    spec.monochrome && isSvgSrc && onLightBg && 'brightness-0',
   );
 
-  const inner = activeUrl ? (
+  const inner = activeSrc ? (
     <img
-      src={activeUrl}
+      src={activeSrc}
       alt=""
       draggable={false}
       referrerPolicy="no-referrer"
       onError={() => {
-        markAiIconUrlFailed(activeUrl);
-        setIdx((cur) => {
-          let next = cur + 1;
-          while (next < spec.urls.length && isAiIconUrlFailed(spec.urls[next])) next += 1;
-          return next;
-        });
+        if (cachedUri && activeSrc === cachedUri) {
+          invalidateBrandLogo(brand);
+          setCachedUri(null);
+        } else if (fallbackUrl) {
+          markAiIconUrlFailed(fallbackUrl);
+          setCdnIdx((cur) => {
+            let next = cur + 1;
+            while (next < spec.urls.length && isAiIconUrlFailed(spec.urls[next])) next += 1;
+            return next;
+          });
+        }
       }}
       className={imgCls}
     />
   ) : (
-    <Sparkles
-      className={cn(IMG_SIZE[size], 'shrink-0')}
-      style={{ color: onLightBg ? '#18181b' : spec.accent }}
-    />
+    <Sparkles className={cn(IMG_SIZE[size], 'shrink-0')} style={{ color: onLightBg ? '#18181b' : spec.accent }} />
   );
 
   if (bare) {

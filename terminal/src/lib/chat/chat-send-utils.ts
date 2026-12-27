@@ -1,4 +1,5 @@
 import { buildActiveChartContextSummary } from './chart-context-builder';
+import { stripFollowUpTag } from './chat-followup-utils';
 import { MAX_CONTEXT_TURNS, recordVerifiedCustomModel } from './chat-storage-utils';
 import type { SendChatPayload } from './chat-client';
 import type { AgentSkill } from './chat-skills.types';
@@ -7,6 +8,7 @@ import type { AiChatConfig, AttachedChatImage, ChatMessage, ChatStreamEvent, Pro
 
 interface BuildTurnInput {
   prompt: string;
+  quotedReply?: string | null;
   symbol: string;
   timeframe: string;
   config: AiChatConfig;
@@ -38,9 +40,16 @@ function isUsableAssistantReply(msg: ChatMessage): boolean {
  * or cancelled prior turns along with their unanswered user prompt so aborted requests
  * never bleed into the next message.
  */
+function formatUserContentForLlm(msg: Pick<ChatMessage, 'content' | 'quotedReply'>): string {
+  const quote = msg.quotedReply?.trim();
+  const body = msg.content.trim();
+  if (!quote) return msg.content;
+  return `> ${quote}\n\n${body}`;
+}
+
 export function buildContextMessages(
   priorMessages: readonly ChatMessage[],
-  nextUserMsg: Pick<ChatMessage, 'role' | 'content'>,
+  nextUserMsg: Pick<ChatMessage, 'role' | 'content' | 'quotedReply'>,
   maxTurns = MAX_CONTEXT_TURNS,
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
   const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
@@ -48,7 +57,8 @@ export function buildContextMessages(
 
   for (const m of priorMessages) {
     if (m.role === 'user') {
-      pendingUser = m.content.trim().length > 0 ? m.content : null;
+      const formatted = formatUserContentForLlm(m);
+      pendingUser = formatted.trim().length > 0 ? formatted : null;
       continue;
     }
     if (isUsableAssistantReply(m)) {
@@ -56,14 +66,15 @@ export function buildContextMessages(
         history.push({ role: 'user', content: pendingUser });
         pendingUser = null;
       }
-      history.push({ role: 'assistant', content: m.content });
+      history.push({ role: 'assistant', content: stripFollowUpTag(m.content) });
     } else {
       pendingUser = null;
     }
   }
 
-  if (nextUserMsg.content.trim().length > 0) {
-    history.push({ role: 'user', content: nextUserMsg.content });
+  const nextFormatted = formatUserContentForLlm(nextUserMsg);
+  if (nextFormatted.trim().length > 0) {
+    history.push({ role: 'user', content: nextFormatted });
   }
 
   const trimmed = history.slice(-maxTurns);
@@ -79,10 +90,12 @@ export function buildOutgoingChatTurn(input: BuildTurnInput): BuiltOutgoingTurn 
   const nowUtc = new Date().toISOString();
   const pngDataUrl = input.pendingImage?.dataUrl ?? null;
 
+  const cleanQuote = input.quotedReply?.trim() || undefined;
   const userMsg: ChatMessage = {
     id: `usr-${reqId}`,
     role: 'user',
     content: input.prompt,
+    quotedReply: cleanQuote,
     tsUtc: nowUtc,
     symbol: input.symbol,
     timeframe: input.timeframe,
