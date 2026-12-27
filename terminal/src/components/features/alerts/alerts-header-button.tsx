@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bell, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { HeaderTooltip } from '@/components/ui/header-tooltip';
 import { getSymbolSpec } from '@/constants/symbols';
 import { conditionShortLabel, formatRelativeTime } from '@/lib/alerts/alert-utils';
 import { tickBus } from '@/lib/market/tick-bus';
@@ -61,12 +62,11 @@ export function AlertsHeaderButton() {
   };
 
   return (
-    <div ref={wrapRef} className="relative" onMouseDown={(e) => e.stopPropagation()}>
+    <div ref={wrapRef} className="group/tip relative" onMouseDown={(e) => e.stopPropagation()}>
       <button
         type="button"
         onClick={togglePanel}
-        title="Price alerts (Alt+A to create)"
-        aria-label="Price alerts"
+        aria-label="Price alerts (Alt+A to create)"
         aria-expanded={panelOpen}
         className={cn(
           'relative flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
@@ -83,6 +83,7 @@ export function AlertsHeaderButton() {
           <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#e5b84b] ring-2 ring-surface" />
         )}
       </button>
+      {!panelOpen && <HeaderTooltip text="Price alerts (Alt+A to create)" />}
 
       {panelOpen && (
         <div className="fixed right-3 top-[48px] z-[80] flex max-h-[480px] w-[356px] flex-col overflow-hidden rounded-[8px] border border-line bg-elevated shadow-[0_20px_54px_rgba(0,0,0,0.92)]">

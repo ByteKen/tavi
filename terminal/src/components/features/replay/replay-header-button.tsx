@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { Rewind, Upload } from 'lucide-react';
+import { HeaderTooltip } from '@/components/ui/header-tooltip';
 import { getMarketDataset } from '@/hooks/use-market-stream';
 import { parseCsvOhlcv } from '@/lib/backtest/csv-ohlcv-parser';
 import { cn } from '@/lib/utils';
@@ -59,8 +60,15 @@ export function ReplayHeaderButton() {
 
   const isHighlighted = status !== 'idle';
 
+  const tooltipText =
+    status === 'active'
+      ? 'Exit Bar Replay mode'
+      : status === 'picking'
+        ? 'Cancel Replay start selection (Esc)'
+        : 'Bar Replay: rewind candles and practice paper trading';
+
   return (
-    <>
+    <div className="group/tip relative shrink-0" onMouseDown={(e) => e.stopPropagation()}>
       <input
         ref={fileRef}
         type="file"
@@ -72,14 +80,7 @@ export function ReplayHeaderButton() {
         type="button"
         onClick={handleClick}
         aria-pressed={isHighlighted}
-        aria-label={status === 'active' ? 'Exit Bar Replay mode' : status === 'picking' ? 'Cancel Replay selection' : 'Bar Replay'}
-        title={
-          status === 'active'
-            ? 'Exit Bar Replay mode'
-            : status === 'picking'
-              ? 'Cancel Replay start selection (Esc)'
-              : 'Bar Replay: rewind candles and practice paper trading (or load CSV offline)'
-        }
+        aria-label={tooltipText}
         className={cn(
           'flex h-[30px] items-center gap-1.5 rounded-[6px] border px-2.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus whitespace-nowrap cursor-pointer',
           isHighlighted
@@ -96,6 +97,7 @@ export function ReplayHeaderButton() {
           {status === 'active' ? 'Replay ON' : status === 'picking' ? 'Pick Bar…' : 'Replay'}
         </span>
       </button>
-    </>
+      <HeaderTooltip text={tooltipText} align="left" />
+    </div>
   );
 }
