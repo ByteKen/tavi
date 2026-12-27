@@ -1,17 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { CalendarDays, Camera, Eye, EyeOff, Share2, X } from 'lucide-react';
+import { CalendarDays, Camera, Eye, EyeOff, Share2, TrendingUp, X } from 'lucide-react';
 import { loadTaviLogoImage } from '@/lib/share/share-card-primitives';
 import { cn } from '@/lib/utils';
 import { useShareStore } from '@/stores/share-state';
 import { ShareChartTab } from './share-chart-tab';
 import { SharePerformanceTab } from './share-performance-tab';
+import { ShareTradeTab } from './share-trade-tab';
 import type { ShareStudioTab } from '@/stores/share-state';
 
 const TABS: ReadonlyArray<{ id: ShareStudioTab; label: string; icon: React.ReactNode }> = [
   { id: 'chart', label: 'Chart & Drawings', icon: <Camera className="h-3 w-3" /> },
+  { id: 'trade', label: 'Trade Card', icon: <TrendingUp className="h-3 w-3" /> },
   { id: 'performance', label: 'Monthly Performance', icon: <CalendarDays className="h-3 w-3" /> },
 ];
+
+const INITIAL_MOUNTED: Record<ShareStudioTab, boolean> = {
+  chart: false,
+  trade: false,
+  performance: false,
+};
 
 export function ShareStudioModal() {
   const open = useShareStore((s) => s.open);
@@ -21,14 +29,15 @@ export function ShareStudioModal() {
   const setTab = useShareStore((s) => s.setTab);
   const setPrivacyMode = useShareStore((s) => s.setPrivacyMode);
 
-  const [mountedTabs, setMountedTabs] = useState<Record<ShareStudioTab, boolean>>({ chart: false, performance: false });
+  const [mountedTabs, setMountedTabs] = useState<Record<ShareStudioTab, boolean>>(INITIAL_MOUNTED);
   const [bodyHeight, setBodyHeight] = useState<number | null>(null);
   const chartPaneRef = useRef<HTMLDivElement>(null);
+  const tradePaneRef = useRef<HTMLDivElement>(null);
   const perfPaneRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) {
-      setMountedTabs({ chart: false, performance: false });
+      setMountedTabs(INITIAL_MOUNTED);
       setBodyHeight(null);
       return;
     }
@@ -38,7 +47,11 @@ export function ShareStudioModal() {
 
   useEffect(() => {
     if (!open) return;
-    const node = tab === 'chart' ? chartPaneRef.current : perfPaneRef.current;
+    const node = tab === 'chart'
+      ? chartPaneRef.current
+      : tab === 'trade'
+        ? tradePaneRef.current
+        : perfPaneRef.current;
     if (!node) return;
     const measure = () => {
       const h = Math.ceil(node.getBoundingClientRect().height);
@@ -51,6 +64,7 @@ export function ShareStudioModal() {
   }, [open, tab, mountedTabs]);
 
   const isPrivate = privacyMode === 'r-pct';
+  const supportsPrivacy = tab === 'trade' || tab === 'performance';
 
   return (
     <AnimatePresence>
@@ -108,7 +122,7 @@ export function ShareStudioModal() {
                 </div>
 
                 <AnimatePresence initial={false}>
-                  {tab === 'performance' && (
+                  {supportsPrivacy && (
                     <motion.button
                       key="privacy-toggle"
                       type="button"
@@ -158,6 +172,18 @@ export function ShareStudioModal() {
                   className={tab === 'chart' ? 'relative p-4' : 'pointer-events-none invisible absolute inset-x-0 top-0 p-4'}
                 >
                   <ShareChartTab />
+                </motion.div>
+              )}
+              {mountedTabs.trade && (
+                <motion.div
+                  ref={tradePaneRef}
+                  initial={false}
+                  animate={{ opacity: tab === 'trade' ? 1 : 0, y: tab === 'trade' ? 0 : 6 }}
+                  transition={{ duration: 0.18, ease: 'easeOut' }}
+                  aria-hidden={tab !== 'trade'}
+                  className={tab === 'trade' ? 'relative p-4' : 'pointer-events-none invisible absolute inset-x-0 top-0 p-4'}
+                >
+                  <ShareTradeTab />
                 </motion.div>
               )}
               {mountedTabs.performance && (

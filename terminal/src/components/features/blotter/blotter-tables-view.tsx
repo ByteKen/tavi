@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import { Share2, X } from 'lucide-react';
 import { SymbolIcon } from '@/components/shared/symbol-icon';
 import { getSymbolSpec } from '@/constants/symbols';
 import { formatTradeTimestamp } from '@/lib/history/performance-calendar-utils';
@@ -12,6 +12,7 @@ import {
   formatSignedMoney,
 } from '@/lib/risk/risk-utils';
 import { cn } from '@/lib/utils';
+import { useShareStore } from '@/stores/share-state';
 import { CloseAllPositionsControl } from './close-all-positions-control';
 import type { BridgeLogEntry, PendingOrder, Position, SymbolCode } from '@/lib/market/market.types';
 import type { BulkCloseScope } from '@/lib/risk/bulk-close-utils';
@@ -234,6 +235,7 @@ function PositionRow({
       <td ref={pnlRef} className="px-2 py-1.5 text-right font-semibold text-bull-bright">+$0.00</td>
       <td className="px-3 py-1.5 text-right">
         <div className="inline-flex items-center gap-1.5">
+          <button type="button" aria-label={`Share ${pos.symbol} position card`} title="Share position card" onClick={() => useShareStore.getState().openShare({ tab: 'trade', tradeId: pos.id })} className="flex h-[24px] w-[24px] items-center justify-center rounded-[3px] border border-line bg-elevated text-ink-secondary hover:border-line-focus hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"><Share2 className="h-3 w-3" /></button>
           <button type="button" disabled={closing} aria-label={`Move ${pos.symbol} stop loss to breakeven`} title="Move SL to breakeven" onClick={onBe} className="h-[24px] min-w-[26px] rounded-[3px] border border-line bg-elevated px-1.5 text-[10px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:opacity-40 cursor-pointer">BE</button>
           <button type="button" disabled={closing} aria-label={`Close half of ${pos.symbol} position`} title="Close half position" onClick={onHalf} className="h-[24px] min-w-[30px] rounded-[3px] border border-line bg-elevated px-1.5 text-[10px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:opacity-40 cursor-pointer">50%</button>
           <button type="button" disabled={closing} aria-label={closing ? `Closing ${pos.symbol} position` : `Close ${pos.symbol} position`} title={closing ? 'Closing position…' : 'Close position'} onClick={onClose} className="flex h-[24px] w-[24px] items-center justify-center rounded-[3px] border border-line bg-elevated text-ink-secondary hover:border-bear/60 hover:text-bear-bright focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:opacity-40 cursor-pointer"><X className="h-3 w-3" /></button>

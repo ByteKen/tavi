@@ -1,4 +1,4 @@
-import { BookOpen, Calendar, TrendingDown, TrendingUp } from 'lucide-react';
+import { BookOpen, Calendar, Share2, TrendingDown, TrendingUp } from 'lucide-react';
 import { JournalOutcomeBadge } from '@/components/features/journal/journal-badges';
 import { SymbolIcon } from '@/components/shared/symbol-icon';
 import { getSymbolSpec } from '@/constants/symbols';
@@ -6,6 +6,7 @@ import { formatCompactSignedMoney, formatTradeTimestamp } from '@/lib/history/pe
 import { formatPrice, formatRMultiple, formatSignedMoney } from '@/lib/risk/risk-utils';
 import { cn } from '@/lib/utils';
 import { useJournalModalStore } from '@/stores/journal-modal-state';
+import { useShareStore } from '@/stores/share-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import type { JournalEntry, TradeHistoryRecord } from '@/lib/drawings/drawing.types';
 import type { DaySummaryRef } from '@/lib/history/performance-calendar-utils';
@@ -140,14 +141,28 @@ export function HistoryDayDetailPanel({
                       </span>
                       <span className="font-num text-[9.5px] text-ink-muted">{rec.lots.toFixed(2)}</span>
                     </div>
-                    <span
-                      className={cn(
-                        'font-semibold',
-                        win ? 'text-bull-bright' : loss ? 'text-bear-bright' : 'text-ink-secondary',
-                      )}
-                    >
-                      {formatSignedMoney(rec.realizedPnl)}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'font-semibold',
+                          win ? 'text-bull-bright' : loss ? 'text-bear-bright' : 'text-ink-secondary',
+                        )}
+                      >
+                        {formatSignedMoney(rec.realizedPnl)}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Share ${rec.symbol} trade card`}
+                        title="Share Trade Card"
+                        onClick={() => {
+                          useWorkspaceStore.getState().setHistoryModalOpen(false);
+                          useShareStore.getState().openShare({ tab: 'trade', tradeId: rec.id });
+                        }}
+                        className="flex h-5 w-5 items-center justify-center rounded-[3px] border border-transparent text-ink-muted transition-colors hover:border-line hover:bg-surface hover:text-ink cursor-pointer"
+                      >
+                        <Share2 className="h-2.5 w-2.5" />
+                      </button>
+                    </div>
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[9.5px] text-ink-muted">
                     <span>

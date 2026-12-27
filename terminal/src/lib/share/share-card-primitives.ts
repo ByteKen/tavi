@@ -1,9 +1,35 @@
 import taviLogoUrl from '@/assets/tavi-logo.png';
+import { pad2, parseTradeDate } from '@/lib/history/performance-calendar-utils';
+import { formatClock12h } from '@/lib/market/chart-time-utils';
+import { formatUtcOffsetTag } from '@/lib/market/header-clock-utils';
+import { resolveTimezoneOffsetMin } from '@/stores/chart-appearance-state';
+import type { ChartTimezoneId } from '@/stores/chart-appearance-state';
 
 export type CardAccentTone = 'bull' | 'bear' | 'neutral';
 
 export const SHARE_CARD_W = 1200;
 export const SHARE_CARD_H = 675;
+export const TAVI_SHARE_DISPLAY_URL = 'github.com/ByteKen/tavi';
+
+/** Studio-lit charcoal & calibrated monochrome palette with Tavi semantic emerald/crimson. */
+export const CARD_PALETTE = {
+  bgDark: '#0C0E12',
+  bgMid: '#13161C',
+  bgLight: '#232832',
+  panel: 'rgba(255, 255, 255, 0.032)',
+  panelElevated: 'rgba(255, 255, 255, 0.06)',
+  hairline: 'rgba(255, 255, 255, 0.08)',
+  hairlineStrong: 'rgba(255, 255, 255, 0.14)',
+  bull: '#10D49E',
+  bullSoft: 'rgba(16, 212, 158, 0.14)',
+  bullBorder: 'rgba(16, 212, 158, 0.34)',
+  bear: '#F6465D',
+  bearSoft: 'rgba(246, 70, 93, 0.14)',
+  bearBorder: 'rgba(246, 70, 93, 0.34)',
+  ink: '#F4F5F7',
+  inkSecondary: '#9098A6',
+  inkMuted: '#68707E',
+} as const;
 
 let logoPromise: Promise<HTMLImageElement | null> | null = null;
 let cachedLogoImg: HTMLImageElement | null = null;
@@ -55,174 +81,110 @@ export function drawRoundedRectPath(
   ctx.closePath();
 }
 
-/** Paints Tavi's soft-dark obsidian backdrop, directional glow, subtle emblem watermark, and inner frame. */
-export function drawShareCardBackdrop(
-  ctx: CanvasRenderingContext2D,
-  w: number, h: number, tone: CardAccentTone,
-  logoImg: HTMLImageElement | null,
-): void {
-  const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, '#17171b');
-  bg.addColorStop(0.52, '#111114');
-  bg.addColorStop(1, '#0b0b0e');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  const glowColor = tone === 'bull'
-    ? 'rgba(15, 179, 151, 0.14)'
-    : tone === 'bear'
-      ? 'rgba(242, 54, 69, 0.13)'
-      : 'rgba(228, 228, 231, 0.07)';
-  const rad1 = ctx.createRadialGradient(w * 0.2, h * 0.14, 16, w * 0.2, h * 0.14, w * 0.52);
-  rad1.addColorStop(0, glowColor);
-  rad1.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = rad1;
-  ctx.fillRect(0, 0, w, h);
-
-  const rad2 = ctx.createRadialGradient(w * 0.88, h * 0.9, 10, w * 0.88, h * 0.9, w * 0.44);
-  rad2.addColorStop(0, 'rgba(255, 255, 255, 0.04)');
-  rad2.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = rad2;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle ambient Tavi emblem watermark
-  if (logoImg && logoImg.naturalWidth > 0) {
-    ctx.save();
-    ctx.globalAlpha = 0.035;
-    ctx.drawImage(logoImg, 240, 200, 320, 320);
-    ctx.restore();
-  }
-
-  // Faint micro dot grid
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
-  for (let gx = 48; gx < w - 36; gx += 40) {
-    for (let gy = 48; gy < h - 36; gy += 40) ctx.fillRect(gx, gy, 1.5, 1.5);
-  }
-
-  drawRoundedRectPath(ctx, 18, 18, w - 36, h - 36, 20);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.085)';
-  ctx.lineWidth = 1.25;
-  ctx.stroke();
-}
-
-export function drawTaviCardHeader(
+/**
+ * Paints a seamless, studio-lit matte obsidian backdrop lifting softly toward the upper-right,
+ * with zero boxes, zero dot grids, and zero neon fog.
+ */
+export function drawStudioBackdrop(
   ctx: CanvasRenderingContext2D,
   w: number,
-  categoryLabel: string,
-  rightTag: string,
+  h: number,
+  intensity: 'poster' | 'statement',
+): void {
+  const base = ctx.createLinearGradient(0, h, w, 0);
+  base.addColorStop(0, CARD_PALETTE.bgDark);
+  base.addColorStop(0.56, CARD_PALETTE.bgMid);
+  base.addColorStop(1, intensity === 'poster' ? CARD_PALETTE.bgLight : '#1B1F27');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, w, h);
+
+  // Soft diffused studio key light on upper-right (monochrome cool slate, never neon)
+  const keyLight = ctx.createRadialGradient(w * 0.84, h * 0.24, 10, w * 0.84, h * 0.24, w * 0.54);
+  keyLight.addColorStop(0, intensity === 'poster' ? 'rgba(255, 255, 255, 0.085)' : 'rgba(255, 255, 255, 0.045)');
+  keyLight.addColorStop(0.6, 'rgba(255, 255, 255, 0.015)');
+  keyLight.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = keyLight;
+  ctx.fillRect(0, 0, w, h);
+}
+
+/** Draws Tavi's clean unboxed header for statement cards. */
+export function drawStatementHeader(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  subtitle: string,
+  rightPill: string,
   logoImg: HTMLImageElement | null,
 ): void {
-  const x = 52;
-  const y = 44;
+  const pad = 48;
+  const midY = 42;
 
-  // Official Tavi logo inside a refined soft-dark emblem frame
-  drawRoundedRectPath(ctx, x, y, 38, 38, 10);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.055)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
+  let cx = pad;
   if (logoImg && logoImg.naturalWidth > 0) {
-    ctx.save();
-    ctx.shadowColor = 'rgba(255, 255, 255, 0.16)';
-    ctx.shadowBlur = 8;
-    ctx.drawImage(logoImg, x + 5, y + 6, 28, 28);
-    ctx.restore();
+    ctx.drawImage(logoImg, cx, midY - 14, 28, 28);
+    cx += 38;
   }
 
-  ctx.fillStyle = '#fafafa';
-  ctx.font = '700 20px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
+  ctx.fillStyle = CARD_PALETTE.ink;
+  ctx.font = '800 18px Inter, -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('T A V I', x + 50, y + 19.5);
+  ctx.fillText('TAVI', cx, midY);
+  cx += ctx.measureText('TAVI').width;
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
-  ctx.fillRect(x + 126, y + 9, 1.25, 20);
+  if (subtitle.trim()) {
+    cx += 14;
+    ctx.fillStyle = CARD_PALETTE.hairlineStrong;
+    ctx.fillRect(cx, midY - 9, 1, 18);
+    cx += 14;
+    ctx.fillStyle = CARD_PALETTE.inkSecondary;
+    ctx.font = '500 12px "JetBrains Mono", monospace';
+    ctx.fillText(subtitle.trim().toUpperCase(), cx, midY);
+  }
 
-  ctx.fillStyle = '#a1a1aa';
-  ctx.font = '600 12px "JetBrains Mono", monospace';
-  ctx.fillText(categoryLabel.toUpperCase(), x + 142, y + 19.5);
-
-  if (rightTag) {
-    ctx.font = '600 12.5px "JetBrains Mono", monospace';
-    const tw = ctx.measureText(rightTag).width + 26;
-    drawRoundedRectPath(ctx, w - 52 - tw, y + 4, tw, 30, 8);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+  if (rightPill) {
+    ctx.font = '600 11.5px "JetBrains Mono", monospace';
+    const tw = ctx.measureText(rightPill).width + 22;
+    drawRoundedRectPath(ctx, w - pad - tw, midY - 13, tw, 26, 6);
+    ctx.fillStyle = CARD_PALETTE.panel;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.strokeStyle = CARD_PALETTE.hairline;
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = '#e4e4e7';
+    ctx.fillStyle = CARD_PALETTE.ink;
     ctx.textAlign = 'right';
-    ctx.fillText(rightTag, w - 52 - 13, y + 19.5);
+    ctx.fillText(rightPill, w - pad - 11, midY + 0.5);
     ctx.textAlign = 'left';
   }
 }
 
-export function drawShareCardFooter(
-  ctx: CanvasRenderingContext2D,
-  w: number, h: number, leftNote: string, rightTag: string,
-): void {
-  const yLine = h - 68;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.075)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(52, yLine);
-  ctx.lineTo(w - 52, yLine);
-  ctx.stroke();
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-  ctx.font = '500 12px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#71717a';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(leftNote, 52, h - 43);
+/** Formats a share card timestamp in Tavi's active display timezone (matches HeaderClockView 1:1). */
+export function formatShareCardTimestamp(
+  rawUtc: string,
+  kind: 'OPEN' | 'CLOSED',
+  tzId: ChartTimezoneId = 'local',
+  brokerOffsetSec: number | null = null,
+  nowMs = Date.now(),
+): string {
+  const parsed = kind === 'CLOSED' ? parseTradeDate(rawUtc) : null;
+  const epochMs = parsed ? parsed.getTime() : nowMs;
+  const resolved = resolveTimezoneOffsetMin(tzId);
 
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#a1a1aa';
-  ctx.fillText(rightTag, w - 52, h - 43);
-  ctx.textAlign = 'left';
-}
-
-export function drawBentoStatTile(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, w: number, h: number,
-  label: string, value: string, sub?: string, valueColor = '#fafafa',
-  barPct?: number, barColor = '#14d4b0',
-): void {
-  drawRoundedRectPath(ctx, x, y, w, h, 12);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.032)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  ctx.fillStyle = '#71717a';
-  ctx.font = '600 10.5px Inter, -apple-system, sans-serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText(label.toUpperCase(), x + 16, y + 13);
-
-  if (barPct !== undefined) {
-    const bw = 44;
-    const bx = x + w - 16 - bw;
-    drawRoundedRectPath(ctx, bx, y + 16, bw, 4, 2);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.fill();
-    if (barPct > 0) {
-      drawRoundedRectPath(ctx, bx, y + 16, Math.max(3, (bw * Math.min(100, barPct)) / 100), 4, 2);
-      ctx.fillStyle = barColor;
-      ctx.fill();
-    }
+  if (resolved === 'broker') {
+    const valid = brokerOffsetSec !== null && Number.isFinite(brokerOffsetSec);
+    const dt = new Date(epochMs + (valid ? brokerOffsetSec * 1000 : 0));
+    const tag = valid ? `MT5 ${formatUtcOffsetTag(Math.round(brokerOffsetSec / 60))}` : 'UTC';
+    return `${MONTHS_SHORT[dt.getUTCMonth()]} ${pad2(dt.getUTCDate())}, ${dt.getUTCFullYear()} · ${formatClock12h(dt.getUTCHours(), dt.getUTCMinutes(), false)} ${tag}`;
   }
 
-  ctx.fillStyle = valueColor;
-  ctx.font = '600 22px "JetBrains Mono", monospace';
-  ctx.fillText(value, x + 16, y + 32);
-
-  if (sub) {
-    ctx.fillStyle = '#a1a1aa';
-    ctx.font = '500 11px "JetBrains Mono", monospace';
-    ctx.fillText(sub, x + 16, y + h - 22);
+  if (typeof resolved === 'number') {
+    const dt = new Date(epochMs + resolved * 60_000);
+    const tag = tzId === 'america_ny' ? 'NY' : tzId === 'europe_london' ? 'LDN' : tzId === 'asia_tokyo' ? 'TYO' : formatUtcOffsetTag(resolved);
+    return `${MONTHS_SHORT[dt.getUTCMonth()]} ${pad2(dt.getUTCDate())}, ${dt.getUTCFullYear()} · ${formatClock12h(dt.getUTCHours(), dt.getUTCMinutes(), false)} ${tag}`;
   }
+
+  const dt = new Date(epochMs);
+  const tag = formatUtcOffsetTag(-dt.getTimezoneOffset());
+  return `${MONTHS_SHORT[dt.getMonth()]} ${pad2(dt.getDate())}, ${dt.getFullYear()} · ${formatClock12h(dt.getHours(), dt.getMinutes(), false)} ${tag}`;
 }

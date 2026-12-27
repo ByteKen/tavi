@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, Copy, Download } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Copy, Download, User } from 'lucide-react';
 import { exportDataUrlFile } from '@/lib/desktop-export';
 import { buildEquityCurve, buildMonthCalendar } from '@/lib/history/performance-calendar-utils';
 import {
@@ -10,7 +10,11 @@ import {
 } from '@/lib/share/share-card-primitives';
 import { copyPngDataUrlToClipboard } from '@/lib/share/share-drawings-codec';
 import { paintCalendarPerformanceCard } from '@/lib/share/share-performance-card-renderer';
+import { cn } from '@/lib/utils';
+import { useDataSourceStore } from '@/stores/data-source-state';
+import { usePaperTradingStore } from '@/stores/paper-trading-state';
 import { useShareStore } from '@/stores/share-state';
+import { useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 
 const MONTHS = [
@@ -19,9 +23,17 @@ const MONTHS = [
 ];
 
 export function SharePerformanceTab() {
-  const history = useWorkspaceStore((s) => s.history);
-  const balance = useWorkspaceStore((s) => s.balance);
+  const wsHistory = useWorkspaceStore((s) => s.history);
+  const wsBalance = useWorkspaceStore((s) => s.balance);
+  const wsServerName = useWorkspaceStore((s) => s.bridge.serverName);
+  const isPaper = useDataSourceStore((s) => s.config.activeSource !== 'mt5');
+  const paper = usePaperTradingStore((s) => s.account);
+  const history = isPaper ? paper.history : wsHistory;
+  const balance = isPaper ? paper.balance : wsBalance;
+  const serverName = isPaper ? 'Paper Account' : wsServerName;
   const privacyMode = useShareStore((s) => s.privacyMode);
+  const traderName = useUiPrefsStore((s) => s.prefs.traderName);
+  const [showName, setShowName] = useState(true);
 
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
@@ -68,10 +80,12 @@ export function SharePerformanceTab() {
       accountBalance: balance,
       privacyMode,
       symbolFilter,
+      serverName,
+      traderName: showName ? traderName : '',
       logoImg,
     });
     if (ok) setPainted(true);
-  }, [calendar, curve, balance, privacyMode, symbolFilter, logoImg, logoReady]);
+  }, [calendar, curve, balance, privacyMode, symbolFilter, serverName, showName, traderName, logoImg, logoReady]);
 
   const stepMonth = (delta: number) => {
     const next = new Date(year, monthIndex + delta, 1);
@@ -132,17 +146,35 @@ export function SharePerformanceTab() {
           </button>
         </div>
 
-        <select
-          aria-label="Filter performance by symbol"
-          value={symbolFilter}
-          onChange={(e) => setSymbolFilter(e.target.value)}
-          className="h-[28px] rounded-[5px] border border-line bg-surface px-2.5 font-num text-[10.5px] text-ink outline-none focus:border-line-focus cursor-pointer"
-        >
-          <option value="ALL" className="bg-elevated">All Symbols ({history.length})</option>
-          {symbolOptions.map((sym) => (
-            <option key={sym} value={sym} className="bg-elevated">{sym}</option>
-          ))}
-        </select>
+        <div className="flex items-center gap-1.5">
+          {traderName.trim() && (
+            <button
+              type="button"
+              aria-pressed={showName}
+              onClick={() => setShowName((v) => !v)}
+              className={cn(
+                'inline-flex h-[28px] items-center gap-1.5 rounded-[5px] border px-2.5 text-[10.5px] font-medium transition-colors cursor-pointer',
+                showName
+                  ? 'border-line-focus bg-elevated text-ink'
+                  : 'border-line bg-surface text-ink-muted hover:text-ink-secondary',
+              )}
+            >
+              <User className="h-3 w-3" />
+              <span>{showName ? traderName.trim() : 'Name Hidden'}</span>
+            </button>
+          )}
+          <select
+            aria-label="Filter performance by symbol"
+            value={symbolFilter}
+            onChange={(e) => setSymbolFilter(e.target.value)}
+            className="h-[28px] rounded-[5px] border border-line bg-surface px-2.5 font-num text-[10.5px] text-ink outline-none focus:border-line-focus cursor-pointer"
+          >
+            <option value="ALL" className="bg-elevated">All Symbols ({history.length})</option>
+            {symbolOptions.map((sym) => (
+              <option key={sym} value={sym} className="bg-elevated">{sym}</option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="relative overflow-hidden rounded-[8px] border border-line bg-surface-deep shadow-lg">
