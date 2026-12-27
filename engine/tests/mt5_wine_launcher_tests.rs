@@ -1,4 +1,4 @@
-use tavi_lib::adapters::mt5_wine_launcher::resolve_wine_launcher_with_env;
+use tavi_lib::adapters::mt5::wine_launcher::resolve_wine_launcher_with_env;
 
 #[test]
 fn matches_whisky_bottles_crossover_and_custom_runner() {

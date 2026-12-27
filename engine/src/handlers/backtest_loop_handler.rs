@@ -2,11 +2,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, State};
-use crate::adapters::ai_config_store::{load_ai_config, load_provider_api_key};
-use crate::adapters::llm_http::LlmStreamChunk;
+use crate::adapters::llm::config_store::{load_ai_config, load_provider_api_key};
+use crate::adapters::llm::http::LlmStreamChunk;
 use crate::domain::market::ApiError;
 use crate::handlers::terminal_handler::AppState;
-use crate::use_cases::backtest_loop_llm::{
+use crate::use_cases::backtest::loop_llm::{
     generate_loop_strategy, LoopProposal, LoopProposeRequest,
 };
 

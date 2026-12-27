@@ -3,8 +3,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 pub use crate::domain::bridge_protocol::EconomicCalendarEvent;
-use crate::domain::context_v2_pois::MacroCalendarItem;
-use crate::use_cases::structure_indicators::parse_iso_to_unix_secs;
+use crate::domain::context_v2::pois::MacroCalendarItem;
+use crate::use_cases::market_context::structure_indicators::parse_iso_to_unix_secs;
 
 const MT5_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const DAY_SECS: i64 = 86_400;

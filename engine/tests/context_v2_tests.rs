@@ -3,22 +3,22 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tavi_lib::adapters::agent_hub::AgentHub;
-use tavi_lib::adapters::mcp_server::{dispatch_mcp_json_rpc, McpDeps};
-use tavi_lib::adapters::mt5_bridge::Mt5BridgeServer;
-use tavi_lib::adapters::mt5_listeners::serve_stream;
+use tavi_lib::adapters::agent::hub::AgentHub;
+use tavi_lib::adapters::mcp::server::{dispatch_mcp_json_rpc, McpDeps};
+use tavi_lib::adapters::mt5::bridge::Mt5BridgeServer;
+use tavi_lib::adapters::mt5::listeners::serve_stream;
 use tavi_lib::adapters::mtf_cache::ensure_mtf_warm;
-use tavi_lib::adapters::sqlite_repo::SqliteWorkspaceRepo;
+use tavi_lib::adapters::storage::sqlite_repo::SqliteWorkspaceRepo;
 use tavi_lib::domain::context_v2::{EventMode, StructureQuality, SwingScope};
-use tavi_lib::domain::context_v2_pois::MacroCalendarItem;
+use tavi_lib::domain::context_v2::pois::MacroCalendarItem;
 use tavi_lib::domain::market::Bar;
 use tavi_lib::domain::structure::{LiveQuoteSnapshot, MarketBias};
-use tavi_lib::use_cases::market_context_v2::{build_market_context_v2, ContextBuildInputV2};
-use tavi_lib::use_cases::pois_v2::{detect_filtered_sweeps, detect_fvgs, detect_liquidity_pools};
-use tavi_lib::use_cases::replay_eval::run_ab_replay;
-use tavi_lib::use_cases::replay_scenarios::build_50_replay_scenarios;
-use tavi_lib::use_cases::structure_indicators::{compute_atr14_series, parse_iso_to_unix_secs};
-use tavi_lib::use_cases::structure_v2::{analyze_structure_v2, detect_alternating_swings};
+use tavi_lib::use_cases::market_context::context_v2::{build_market_context_v2, ContextBuildInputV2};
+use tavi_lib::use_cases::market_context::pois_v2::{detect_filtered_sweeps, detect_fvgs, detect_liquidity_pools};
+use tavi_lib::use_cases::replay::eval::run_ab_replay;
+use tavi_lib::use_cases::replay::scenarios::build_50_replay_scenarios;
+use tavi_lib::use_cases::market_context::structure_indicators::{compute_atr14_series, parse_iso_to_unix_secs};
+use tavi_lib::use_cases::market_context::structure_v2::{analyze_structure_v2, detect_alternating_swings};
 
 fn bar(t: i64, o: f64, h: f64, l: f64, c: f64, v: u64) -> Bar { Bar { time: t, open: o, high: h, low: l, close: c, volume: v } }
 fn all_feeds() -> Vec<String> { ["ohlcv", "ticks", "drawings", "structure", "account", "vision"].iter().map(|s| (*s).into()).collect() }

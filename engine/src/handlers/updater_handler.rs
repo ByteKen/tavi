@@ -4,8 +4,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex;
-use crate::adapters::single_instance::SingleInstanceState;
-use crate::adapters::win_shell::open_https_url;
+use crate::adapters::platform::single_instance::SingleInstanceState;
+use crate::adapters::platform::win_shell::open_https_url;
 use crate::domain::market::ApiError;
 use crate::handlers::terminal_handler::AppState;
 

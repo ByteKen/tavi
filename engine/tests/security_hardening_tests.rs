@@ -2,9 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
-use tavi_lib::adapters::agent_hub::AgentHub;
-use tavi_lib::adapters::mt5_bridge::Mt5BridgeServer;
-use tavi_lib::adapters::mt5_listeners::serve_stream;
+use tavi_lib::adapters::agent::hub::AgentHub;
+use tavi_lib::adapters::mt5::bridge::Mt5BridgeServer;
+use tavi_lib::adapters::mt5::listeners::serve_stream;
 use tavi_lib::domain::market::{AccountSnapshot, Bar};
 
 #[test]

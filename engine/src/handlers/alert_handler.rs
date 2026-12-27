@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
 use crate::adapters::alert_engine::AlertEngine;
-use crate::adapters::win_notify::show_desktop_notification;
+use crate::adapters::platform::win_notify::show_desktop_notification;
 #[cfg(windows)]
-use crate::adapters::win_notify::flash_window_taskbar;
+use crate::adapters::platform::win_notify::flash_window_taskbar;
 use crate::domain::alert::{format_alert_notification, AlertsSnapshot, PriceAlert};
 use crate::domain::market::ApiError;
 

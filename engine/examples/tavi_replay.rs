@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
-use tavi_lib::use_cases::replay_eval::run_ab_replay;
-use tavi_lib::use_cases::replay_scenarios::{build_50_replay_scenarios, ReplaySnapshot};
+use tavi_lib::use_cases::replay::eval::run_ab_replay;
+use tavi_lib::use_cases::replay::scenarios::{build_50_replay_scenarios, ReplaySnapshot};
 
 fn load_scenarios_from_dir(dir: &Path) -> Vec<ReplaySnapshot> {
     let mut loaded = Vec::new();

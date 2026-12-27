@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
-use crate::adapters::agent_hub::AgentHub;
-use crate::adapters::mt5_bridge::Mt5BridgeServer;
+use crate::adapters::agent::hub::AgentHub;
+use crate::adapters::mt5::bridge::Mt5BridgeServer;
 use crate::domain::context_v2::{CORE_MTF_TIMEFRAMES, HTF_TIMEFRAMES, MIN_BARS_FOR_READY};
 use crate::domain::market::Bar;
-use crate::use_cases::structure_indicators::{normalize_timeframe, timeframe_seconds};
+use crate::use_cases::market_context::structure_indicators::{normalize_timeframe, timeframe_seconds};
 
 pub const MTF_RPC_TIMEOUT: Duration = Duration::from_millis(1_500);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(5);

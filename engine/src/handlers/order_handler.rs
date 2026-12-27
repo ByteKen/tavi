@@ -1,7 +1,7 @@
 use std::time::Duration;
 use serde::Serialize;
 use tauri::State;
-use crate::adapters::mt5_bridge::OrderReply;
+use crate::adapters::mt5::bridge::OrderReply;
 use crate::domain::bridge_protocol::EaOutboundMsg;
 use crate::domain::market::{ApiError, OrderIntent, OrderSide, PendingOrder, Position};
 use crate::domain::workspace::TradeHistoryRecord;

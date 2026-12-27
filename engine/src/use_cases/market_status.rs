@@ -1,7 +1,7 @@
 use crate::domain::context_v2::MarketStatusSnapshot;
 use crate::domain::market::Bar;
 use crate::domain::structure::LiveQuoteSnapshot;
-use crate::use_cases::structure_indicators::normalize_timeframe;
+use crate::use_cases::market_context::structure_indicators::normalize_timeframe;
 
 const DAY_SECS: i64 = 86_400;
 

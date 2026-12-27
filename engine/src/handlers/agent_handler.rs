@@ -8,8 +8,8 @@ use crate::domain::structure::{
     AgentServerTelemetry, AgentStreamConfig, GhostSetupProposal, SnapshotMeta,
 };
 use crate::handlers::terminal_handler::AppState;
-use crate::use_cases::market_context::{build_validated_ghost_setup, now_iso_utc};
-use crate::use_cases::structure_indicators::normalize_timeframe;
+use crate::use_cases::market_context::context::{build_validated_ghost_setup, now_iso_utc};
+use crate::use_cases::market_context::structure_indicators::normalize_timeframe;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

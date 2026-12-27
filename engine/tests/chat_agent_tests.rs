@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
-use tavi_lib::adapters::ai_config_store::{
+use tavi_lib::adapters::llm::config_store::{
     build_settings_response, delete_provider_api_key, load_provider_api_key, save_ai_config,
     save_provider_api_key,
 };
@@ -11,13 +11,13 @@ use tavi_lib::domain::chat::{
 use tavi_lib::domain::market::{ApiError, Bar};
 use tavi_lib::domain::structure::LiveQuoteSnapshot;
 use tavi_lib::ports::secrets::CredentialStorePort;
-use tavi_lib::use_cases::chat_agent::build_chat_system_prompt;
+use tavi_lib::use_cases::chat::agent::build_chat_system_prompt;
 use tavi_lib::use_cases::market_status::classify_market_status;
-use tavi_lib::use_cases::web_extract::{
+use tavi_lib::use_cases::chat::web_extract::{
     extract_webpage_text, parse_rss_items, rank_search_hits, unwrap_search_redirect_url,
     WebSearchHit,
 };
-use tavi_lib::use_cases::web_guard::{is_public_ip, validate_public_https_url};
+use tavi_lib::use_cases::chat::web_guard::{is_public_ip, validate_public_https_url};
 
 #[derive(Default)]
 struct MemoryVault {

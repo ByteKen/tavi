@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, State};
-use crate::adapters::whisper_model_store::{
+use crate::adapters::voice::whisper_model_store::{
     delete_whisper_model, download_whisper_model, get_whisper_model_status_with_base, WhisperModelStatus,
 };
 use crate::domain::market::ApiError;

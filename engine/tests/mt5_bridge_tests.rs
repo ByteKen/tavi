@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tavi_lib::adapters::mt5_bridge::{Mt5BridgeServer, OrderReply};
-use tavi_lib::adapters::mt5_listeners::serve_stream;
+use tavi_lib::adapters::mt5::bridge::{Mt5BridgeServer, OrderReply};
+use tavi_lib::adapters::mt5::listeners::serve_stream;
 use tavi_lib::domain::bridge_protocol::EaOutboundMsg;
 
 #[tokio::test]

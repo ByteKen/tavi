@@ -4,19 +4,19 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, State};
-use crate::adapters::ai_config_store::{
+use crate::adapters::llm::config_store::{
     build_settings_response, delete_provider_api_key, load_ai_config, load_provider_api_key,
     save_ai_config, save_provider_api_key,
 };
-use crate::adapters::mcp_server::McpDeps;
+use crate::adapters::mcp::server::McpDeps;
 use crate::domain::chat::{
     AiChatConfig, AiChatSettingsResponse, AiProviderId, AiProviderKeyStatus, ChatSendRequest,
 };
 use crate::domain::market::ApiError;
 use crate::handlers::backtest_loop_handler::BacktestLoopRuntimeState;
 use crate::handlers::terminal_handler::AppState;
-use crate::use_cases::chat_agent::{run_chat_agent_turn, test_provider_connection};
-use crate::use_cases::chat_questions::{ChatQuestionSubmission, PendingQuestionBroker};
+use crate::use_cases::chat::agent::{run_chat_agent_turn, test_provider_connection};
+use crate::use_cases::chat::questions::{ChatQuestionSubmission, PendingQuestionBroker};
 
 #[derive(Default)]
 pub struct ChatRuntimeState {
