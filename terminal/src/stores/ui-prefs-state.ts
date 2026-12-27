@@ -10,6 +10,11 @@ export interface UiPrefsConfig {
   motionPreset: MotionPreset;
   zoomSpeed: ZoomSpeed;
   alertSounds: boolean;
+  traderName: string;
+}
+
+export function sanitizeTraderName(raw: string): string {
+  return raw.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 32);
 }
 
 export interface MotionPhysicsProfile {
@@ -30,6 +35,7 @@ export const DEFAULT_UI_PREFS: UiPrefsConfig = {
   motionPreset: 'snappy',
   zoomSpeed: 'normal',
   alertSounds: true,
+  traderName: '',
 };
 
 export function resolveMotionPhysics(
@@ -94,6 +100,9 @@ export function loadUiPrefs(): UiPrefsConfig {
       alertSounds: typeof parsed.alertSounds === 'boolean'
         ? parsed.alertSounds
         : DEFAULT_UI_PREFS.alertSounds,
+      traderName: typeof parsed.traderName === 'string'
+        ? sanitizeTraderName(parsed.traderName)
+        : DEFAULT_UI_PREFS.traderName,
     };
   } catch {
     return { ...DEFAULT_UI_PREFS };
@@ -123,7 +132,10 @@ export const useUiPrefsStore = create<UiPrefsStore>((set) => ({
   prefs: initialPrefs,
   updatePrefs: (patch) =>
     set((s) => {
-      const next = { ...s.prefs, ...patch };
+      const sanitizedPatch = patch.traderName !== undefined
+        ? { ...patch, traderName: sanitizeTraderName(patch.traderName) }
+        : patch;
+      const next = { ...s.prefs, ...sanitizedPatch };
       saveUiPrefs(next);
       applyAppThemeDom(next.appTheme);
       applyMotionPresetDom(next.motionPreset);

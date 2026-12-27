@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { setNativeWindowMode } from '@/components/shared/window-controls';
 import { extractErrorMessage, isTauriRuntime, mt5Client } from '@/lib/bridge/mt5-client';
-import { acceptLegalConsent, hasAcceptedLegalConsent } from '@/lib/persistence/legal-consent-storage';
+import { acceptLegalConsent } from '@/lib/persistence/legal-consent-storage';
 import {
   loadAutoBootMt5, loadSavedMt5Accounts, parseLoginFromLabel,
   pickBootAccount, recordSavedMt5Account, sanitizeMt5Transport,
 } from '@/lib/persistence/mt5-accounts-storage';
+import { completeOnboarding, hasCompletedOnboarding } from '@/lib/persistence/onboarding-storage';
 import { defaultMt5Transport, mt5ScanNotice } from '@/lib/platform';
+import { loadPersistedDataSourceConfig } from '@/stores/data-source-state';
 import { useUpdateStore } from '@/stores/update-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
+import type { OnboardingInitialSource } from '@/lib/persistence/onboarding-storage';
 import type { Mt5AccountProfile, Mt5TerminalInfo } from '@/lib/market/market.types';
 import type { BootSplashStage } from './boot-liquid-canvas';
 
@@ -24,10 +27,10 @@ export function useBootSplash() {
   const saveMt5Profile = useWorkspaceStore((s) => s.saveMt5Profile);
   const appendLog = useWorkspaceStore((s) => s.appendBridgeLog);
 
-  const [needsConsent, setNeedsConsent] = useState(() => !hasAcceptedLegalConsent());
-  const [visible, setVisible] = useState(() => !hasAcceptedLegalConsent() || (isTauriRuntime() && loadAutoBootMt5()));
+  const [needsConsent, setNeedsConsent] = useState(() => !hasCompletedOnboarding());
+  const [visible, setVisible] = useState(() => !hasCompletedOnboarding() || (isTauriRuntime() && loadPersistedDataSourceConfig().activeSource === 'mt5' && loadAutoBootMt5()));
   const [previewMode, setPreviewMode] = useState(false);
-  const [stage, setStage] = useState<BootSplashStage>(() => (hasAcceptedLegalConsent() ? 'detecting' : 'welcome'));
+  const [stage, setStage] = useState<BootSplashStage>(() => (hasCompletedOnboarding() ? 'detecting' : 'welcome'));
   const [targetLabel, setTargetLabel] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [slowBoot, setSlowBoot] = useState(false);
@@ -47,27 +50,20 @@ export function useBootSplash() {
   }, []);
 
   const expandWindow = useCallback(() => {
-    if (isTauriRuntime() && !windowExpandedRef.current) {
-      windowExpandedRef.current = true;
-      void setNativeWindowMode('terminal');
-    }
+    if (isTauriRuntime() && !windowExpandedRef.current) { windowExpandedRef.current = true; void setNativeWindowMode('terminal'); }
   }, []);
 
-  const dismiss = useCallback(() => {
-    clearPreviewTimers(); setPreviewMode(false); setVisible(false);
-  }, [clearPreviewTimers]);
+  const dismiss = useCallback(() => { clearPreviewTimers(); setPreviewMode(false); setVisible(false); }, [clearPreviewTimers]);
 
   const continueWithoutMt5 = useCallback(() => {
-    clearPreviewTimers();
-    setPreviewMode(false); setBootError(null); setSlowBoot(false);
-    appendLog('INFO', 'Skipped MT5 auto-boot — workspace ready for offline charts or external MT5 (TCP 127.0.0.1:7410).');
+    clearPreviewTimers(); setPreviewMode(false); setBootError(null); setSlowBoot(false);
+    appendLog('INFO', 'Skipped MT5 auto-boot. Workspace ready for Market Data APIs, offline charts, or external MT5 (TCP 127.0.0.1:7410).');
     if (!previewMode) expandWindow();
     setVisible(false);
   }, [appendLog, clearPreviewTimers, expandWindow, previewMode]);
 
   const openLocateStage = useCallback(() => {
-    setBootError(null); setSlowBoot(false); setStage('locate');
-    setScanNotice((prev) => prev ?? mt5ScanNotice());
+    setBootError(null); setSlowBoot(false); setStage('locate'); setScanNotice((prev) => prev ?? mt5ScanNotice());
   }, []);
 
   const bootProfile = useCallback(async (target: Mt5AccountProfile) => {
@@ -105,11 +101,12 @@ export function useBootSplash() {
     } catch (err) { setBootError(extractErrorMessage(err)); setStage('error'); }
   }, [appendLog, bootProfile, saveMt5Profile, setConnectModalOpen]);
 
-  const acceptConsent = useCallback(() => {
+  const finishOnboarding = useCallback((choice: OnboardingInitialSource) => {
     if (previewMode) { setStage('detecting'); return; }
     acceptLegalConsent();
+    completeOnboarding(choice);
     setNeedsConsent(false);
-    if (isTauriRuntime() && loadAutoBootMt5()) {
+    if (choice === 'mt5' && isTauriRuntime() && loadAutoBootMt5()) {
       startedRef.current = true;
       void startAutoBoot();
     } else {
@@ -159,7 +156,7 @@ export function useBootSplash() {
       setLocatedTerminals(found);
       setScanNotice(found.length === 0
         ? `No terminal64.exe found inside "${trimmed}" (scanned 3 levels deep).`
-        : `Found ${found.length} MetaTrader 5 installation${found.length === 1 ? '' : 's'} — folder saved for future launches.`);
+        : `Found ${found.length} MetaTrader 5 installation${found.length === 1 ? '' : 's'}. Folder saved for future launches.`);
     } catch (err) {
       setLocatedTerminals([]); setScanNotice(extractErrorMessage(err));
     } finally { setScanningFolder(false); }
@@ -241,7 +238,7 @@ export function useBootSplash() {
     visible, previewMode, stage, targetLabel, bootError, slowBoot,
     manualPath, setManualPath, scanningFolder, scanNotice, locatedTerminals,
     isUpdating: !previewMode && bridge.supervisorState === 'UPDATING',
-    startAutoBoot, acceptConsent, runPreviewSequence, selectPreviewStage, dismiss,
+    startAutoBoot, finishOnboarding, runPreviewSequence, selectPreviewStage, dismiss,
     continueWithoutMt5, openLocateStage, browseMt5Folder, scanManualFolder, selectLocatedTerminal,
     showMt5Window: () => { void mt5Client.showMt5Window(); },
   };

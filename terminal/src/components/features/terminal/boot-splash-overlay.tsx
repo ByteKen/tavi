@@ -8,16 +8,16 @@ import { isTauriRuntime } from '@/lib/bridge/mt5-client';
 import { isMacDesktop } from '@/lib/platform';
 import { cn } from '@/lib/utils';
 import { useUpdateStore } from '@/stores/update-state';
-import { BootConsentCard } from './boot-consent-card';
 import { BootLiquidCanvas } from './boot-liquid-canvas';
 import { BootLocatePanel } from './boot-locate-panel';
+import { BootOnboardingWizard } from './boot-onboarding-wizard';
 import { dispatchSplashPreview, PREVIEW_SPLASH_EVENT, useBootSplash } from './use-boot-splash';
 import type { BootSplashStage } from './boot-liquid-canvas';
 
 export { dispatchSplashPreview, PREVIEW_SPLASH_EVENT };
 
 const STAGE_COPY: Record<BootSplashStage, { caption: string; pct: number }> = {
-  welcome: { caption: 'Local-first MetaTrader 5 workstation', pct: 0 },
+  welcome: { caption: 'Local-first charting, AI quant & execution workstation', pct: 0 },
   idle: { caption: 'Preparing workspace…', pct: 16 },
   detecting: { caption: 'Locating MetaTrader 5…', pct: 28 },
   locate: { caption: 'MetaTrader 5 not found automatically', pct: 32 },
@@ -118,7 +118,9 @@ export function BootSplashOverlay() {
                 </div>
               )}
 
-              {stage === 'welcome' && <BootConsentCard onAccept={boot.acceptConsent} />}
+              {stage === 'welcome' && (
+                <BootOnboardingWizard previewMode={previewMode} onComplete={boot.finishOnboarding} />
+              )}
 
               {stage === 'locate' && (
                 <div
@@ -143,7 +145,7 @@ export function BootSplashOverlay() {
 
               {boot.slowBoot && !boot.bootError && !previewMode && stage !== 'welcome' && (
                 <p className="mt-3 text-[10.5px] text-white/45">
-                  Waiting on MetaTrader 5 — broker login or LiveUpdate may be running in background.
+                  Waiting on MetaTrader 5: broker login or LiveUpdate may be running in background.
                 </p>
               )}
             </motion.div>

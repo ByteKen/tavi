@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Gauge, Lock, Move, RotateCcw, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
+import { Gauge, Lock, Move, RotateCcw, SlidersHorizontal, User, Volume2, VolumeX } from 'lucide-react';
 import { playAlertChime } from '@/lib/alerts/alert-utils';
 import { clearAllSavedViewports } from '@/lib/persistence/chart-state-storage';
 import { cn } from '@/lib/utils';
@@ -9,6 +9,7 @@ import { useWorkspaceStore } from '@/stores/workspace-state';
 import { DesktopShellSettingsSection } from './desktop-shell-settings-section';
 import {
   SETTINGS_FOCUS_RING,
+  SETTINGS_INPUT_CLASS,
   SettingsSection,
   SettingsSegmentedControl,
 } from './settings-primitives';
@@ -60,6 +61,28 @@ export function WorkspaceTabView({
 
   return (
     <div className="flex flex-col gap-3.5">
+      <SettingsSection title="Profile" icon={<User className="h-3.5 w-3.5 text-ink" />}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <label htmlFor="settings-trader-name" className="text-[11.5px] font-medium text-ink">
+              What should we call you?
+            </label>
+            <div className="mt-0.5 text-[10.5px] leading-snug text-ink-muted">
+              Optional local name for AI Chat greetings &amp; Monthly Performance cards. Leave blank to hide.
+            </div>
+          </div>
+          <input
+            id="settings-trader-name"
+            type="text"
+            maxLength={32}
+            value={uiPrefs.traderName}
+            onChange={(e) => updateUiPrefs({ traderName: e.target.value })}
+            placeholder="Your name or handle"
+            className={cn(SETTINGS_INPUT_CLASS, 'w-[180px]')}
+          />
+        </div>
+      </SettingsSection>
+
       <SettingsSection
         title="Feel & Responsiveness"
         icon={<Gauge className="h-3.5 w-3.5 text-ink" />}

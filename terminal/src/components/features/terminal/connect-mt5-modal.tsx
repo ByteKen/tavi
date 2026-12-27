@@ -8,6 +8,7 @@ import {
   parseLoginFromLabel, reconcileDetectedTerminalForm, recordSavedMt5Account,
   sanitizeMt5TerminalPath, sanitizeMt5Transport,
 } from '@/lib/persistence/mt5-accounts-storage';
+import { useDataSourceStore } from '@/stores/data-source-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { ConnectMt5Header } from './connect-mt5-header';
 import { Mt5AccountFormView } from './mt5-account-form-view';
@@ -80,13 +81,22 @@ export function ConnectMt5Modal() {
   const runConnect = async (target: Mt5AccountProfile, pwd: string, forceReconnect: boolean) => {
     setBusy(true); setFeedback(null);
     try {
-      if (bridge.connected) clearMarketDatasets();
-      const st = await mt5Client.connectAccount(target, pwd, { forceReconnect, updateAutostart: false });
+      const ds = useDataSourceStore.getState();
+      const sameLive = bridge.connected && !pwd.trim() && target.login.trim() === activeLogin && target.server.trim().toLowerCase() === bridge.serverName.toLowerCase();
+      const effectiveForce = sameLive ? false : forceReconnect;
+      const wasApiMode = ds.config.activeSource !== 'mt5';
+      if (wasApiMode) {
+        const res = await ds.setActiveSource('mt5', undefined, { bypassCooldown: true });
+        if (res.switched) clearMarketDatasets();
+      } else if (effectiveForce || !bridge.connected) { clearMarketDatasets(); }
+      const st = await mt5Client.connectAccount(target, pwd, { forceReconnect: effectiveForce, updateAutostart: false });
+      if (sameLive && !wasApiMode) ds.bumpSwitchVersion();
       if (target.login.trim() && target.server.trim()) {
         setAccounts(recordSavedMt5Account({ login: target.login, server: target.server, terminalPath: target.terminalPath, transport: target.transport, isolatedPortable: target.isolatedPortable, wineRunnerPath: target.wineRunnerPath }));
       }
       setPassword(''); saveProfile(target);
-      appendLog('INFO', `MT5 → #${target.login || 'saved'} (${target.server}) · ${st.state}`);
+      appendLog('INFO', `MT5 -> #${target.login || 'saved'} (${target.server}) · ${st.state}`);
+      if (sameLive) setOpen(false);
     } catch (err) { setFeedback(extractErrorMessage(err)); }
     finally { setBusy(false); setSwitchingKey(null); }
   };
@@ -101,7 +111,7 @@ export function ConnectMt5Modal() {
       if (found.length === 0) { setFeedback(`No terminal64.exe found inside "${picked}".`); return; }
       const first = found[0];
       setForm((f) => ({ ...f, terminalPath: first.executablePath, isolatedPortable: Boolean(first.isPortable), login: f.login || first.savedLogin || '', server: f.server || first.savedServer || first.knownServers?.[0] || '' }));
-      await scanTerminals(false); setFeedback(`Found ${found.length} MT5 terminal${found.length === 1 ? '' : 's'} — folder saved.`);
+      await scanTerminals(false); setFeedback(`Found ${found.length} MT5 terminal${found.length === 1 ? '' : 's'}. Folder saved.`);
     } catch (err) { setFeedback(extractErrorMessage(err)); } finally { setScanning(false); }
   };
 
@@ -119,7 +129,8 @@ export function ConnectMt5Modal() {
   const handleSwitchSaved = (acct: SavedMt5Account) => {
     setSwitchingKey(acct.key);
     const target: Mt5AccountProfile = { login: acct.login, server: acct.server, terminalPath: sanitizeMt5TerminalPath(acct.terminalPath) || activeTerminal?.executablePath || sanitizeMt5TerminalPath(saved.terminalPath), transport: sanitizeMt5Transport(acct.transport), autoStartOnBoot: saved.autoStartOnBoot, isolatedPortable: acct.isolatedPortable, wineRunnerPath: acct.wineRunnerPath ?? saved.wineRunnerPath };
-    setForm(target); void runConnect(target, '', true);
+    const isDifferent = bridge.connected && (acct.login.trim() !== activeLogin || acct.server.trim().toLowerCase() !== bridge.serverName.toLowerCase());
+    setForm(target); void runConnect(target, '', isDifferent);
   };
 
   const openAddForm = () => {
@@ -170,7 +181,7 @@ export function ConnectMt5Modal() {
             initial={{ opacity: 0, scale: 0.97, y: 6 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.97, y: 6 }}
             transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[440px] overflow-visible rounded-[8px] border border-line bg-surface shadow-[0_24px_64px_rgba(0,0,0,0.92)]"
+            className="w-full max-w-[448px] overflow-visible rounded-[10px] border border-line bg-surface shadow-[0_24px_64px_rgba(0,0,0,0.92)]"
           >
             <ConnectMt5Header
               viewMode={viewMode} showPicker={showPicker} canGoBack={canGoBack}
@@ -201,22 +212,14 @@ export function ConnectMt5Modal() {
               {showPicker ? (
                 <>
                   <SavedAccountsList
-                    bridge={bridge} activeLogin={activeLogin} balance={balance} accounts={accounts}
-                    busy={busy} switchingKey={switchingKey}
-                    onShowMt5={() => void mt5Client.showMt5Window()}
-                    onHideMt5={() => void mt5Client.minimizeMt5Window()}
-                    onDisconnect={() => void handleDisconnect()}
-                    onSwitchAccount={handleSwitchSaved}
-                    onEditAccount={handleEditSaved}
-                    onRemoveAccount={(a) => void handleRemoveSaved(a)}
+                    bridge={bridge} activeLogin={activeLogin} balance={balance} accounts={accounts} busy={busy} switchingKey={switchingKey}
+                    onShowMt5={() => void mt5Client.showMt5Window()} onHideMt5={() => void mt5Client.minimizeMt5Window()}
+                    onDisconnect={() => void handleDisconnect()} onSwitchAccount={handleSwitchSaved}
+                    onEditAccount={handleEditSaved} onRemoveAccount={(a) => void handleRemoveSaved(a)}
                   />
                   <div className="flex items-center justify-between gap-2 border-t border-line-muted pt-3">
-                    <button type="button" onClick={openAddForm} className="inline-flex h-[32px] items-center gap-1.5 rounded-[4px] border border-line bg-elevated px-3 text-[11px] font-medium text-ink hover:border-line-focus hover:bg-hover cursor-pointer">
-                      <Plus className="h-3.5 w-3.5" /> Add account
-                    </button>
-                    <button type="button" onClick={() => setOpen(false)} className="h-[32px] rounded-[4px] border border-line bg-surface-deep px-3.5 text-[11px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink cursor-pointer">
-                      {bridge.connected ? 'Done' : 'Close'}
-                    </button>
+                    <button type="button" onClick={openAddForm} className="inline-flex h-[32px] items-center gap-1.5 rounded-[6px] border border-line bg-elevated px-3 text-[11px] font-medium text-ink hover:border-line-focus hover:bg-hover cursor-pointer"><Plus className="h-3.5 w-3.5" /> Add account</button>
+                    <button type="button" onClick={() => setOpen(false)} className="h-[32px] rounded-[6px] border border-line bg-surface-deep px-3.5 text-[11px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink cursor-pointer">{bridge.connected ? 'Done' : 'Close'}</button>
                   </div>
                 </>
               ) : (
@@ -225,8 +228,7 @@ export function ConnectMt5Modal() {
                   terminals={terminals} detectedServers={activeTerminal?.knownServers ?? []}
                   scanning={scanning} busy={busy} submitLabel={submitLabel} canGoBack={canGoBack}
                   loginInputRef={loginInputRef} serverInputRef={serverInputRef}
-                  onPatch={(patch) => setForm((f) => ({ ...f, ...patch }))}
-                  onPasswordChange={setPassword}
+                  onPatch={(patch) => setForm((f) => ({ ...f, ...patch }))} onPasswordChange={setPassword}
                   onRefreshServers={() => void scanTerminals(false)}
                   onBrowseFolder={mt5Client.isNative() ? () => void handleBrowseFolder() : undefined}
                   onOpenMt5={mt5Client.isNative() ? () => void mt5Client.showMt5Window() : undefined}
@@ -235,7 +237,7 @@ export function ConnectMt5Modal() {
                     e.preventDefault();
                     const resolved: Mt5AccountProfile = { ...form, terminalPath: activeTerminal?.executablePath || sanitizeMt5TerminalPath(form.terminalPath), transport: sanitizeMt5Transport(form.transport) };
                     if (!mt5Client.isNative()) { saveProfile(resolved); setPassword(''); return; }
-                    void runConnect(resolved, password, bridge.connected);
+                    void runConnect(resolved, password, bridge.connected && (!formMatchesLive || Boolean(password.trim())));
                   }}
                 />
               )}

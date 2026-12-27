@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, FolderSearch, Lock } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Eye, EyeOff, FolderSearch, Lock, ShieldCheck } from 'lucide-react';
 import { credentialVaultName } from '@/lib/platform';
 import { BrokerServerCombobox } from './broker-server-combobox';
 import { Mt5AdvancedSection } from './mt5-advanced-section';
@@ -62,25 +62,28 @@ export function Mt5AccountFormView({
             placeholder="e.g. 10000001"
             value={form.login}
             onChange={(e) => onPatch({ login: e.target.value })}
-            className="h-[34px] rounded-[4px] border border-line bg-elevated px-2.5 font-num text-[11.5px] text-ink placeholder:font-sans placeholder:text-[11px] placeholder:text-ink-muted outline-none focus:border-line-focus"
+            className="h-[34px] rounded-[6px] border border-line bg-elevated px-2.5 font-num text-[11.5px] text-ink placeholder:font-sans placeholder:text-[11px] placeholder:text-ink-muted outline-none focus:border-line-focus"
           />
         </label>
         <label className="flex flex-col gap-1">
-          <span className="text-[9.5px] font-semibold uppercase tracking-[0.08em] text-ink-muted">Password</span>
+          <span className="flex items-center justify-between text-[9.5px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+            <span>Password</span>
+            <span className="font-normal normal-case tracking-normal text-ink-muted/80">optional</span>
+          </span>
           <div className="relative flex items-center">
             <input
               type={showPwd ? 'text' : 'password'}
-              placeholder={hasVaultedMatch ? 'Optional (saved)' : 'Broker password'}
+              placeholder={hasVaultedMatch ? 'Saved in vault' : 'Blank if signed in MT5'}
               value={password}
               onChange={(e) => onPasswordChange(e.target.value)}
-              className="h-[34px] w-full rounded-[4px] border border-line bg-elevated pl-2.5 pr-8 font-num text-[11.5px] text-ink placeholder:font-sans placeholder:text-[11px] placeholder:text-ink-muted outline-none focus:border-line-focus"
+              className="h-[34px] w-full rounded-[6px] border border-line bg-elevated pl-2.5 pr-8 font-num text-[11.5px] text-ink placeholder:font-sans placeholder:text-[10.5px] placeholder:text-ink-muted outline-none focus:border-line-focus"
             />
             <button
               type="button"
               tabIndex={-1}
               aria-label={showPwd ? 'Hide password' : 'Show password'}
               onClick={() => setShowPwd((v) => !v)}
-              className="absolute right-1.5 flex h-6 w-6 items-center justify-center rounded-[3px] text-ink-muted hover:text-ink cursor-pointer"
+              className="absolute right-1.5 flex h-6 w-6 items-center justify-center rounded-[4px] text-ink-muted hover:text-ink cursor-pointer"
             >
               {showPwd ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
             </button>
@@ -98,13 +101,29 @@ export function Mt5AccountFormView({
         onOpenMt5={onOpenMt5}
       />
 
+      <div className="flex items-center justify-between gap-2 rounded-[6px] border border-line bg-surface-deep px-2.5 py-2 text-[10px]">
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-ink-secondary">
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-bull-bright" />
+          <span>Already signed in inside MT5? Leave password blank to attach directly.</span>
+        </span>
+        {onOpenMt5 && (
+          <button
+            type="button"
+            onClick={onOpenMt5}
+            className="inline-flex shrink-0 items-center gap-1 rounded-[5px] border border-line bg-elevated px-2 py-1 text-[9.5px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink cursor-pointer"
+          >
+            <ExternalLink className="h-2.5 w-2.5" /> Open MT5
+          </button>
+        )}
+      </div>
+
       {onBrowseFolder && !scanning && terminals.length === 0 && (
-        <div className="flex items-center justify-between gap-2 rounded-[4px] border border-line-focus bg-surface-deep px-2.5 py-2 text-[10px]">
+        <div className="flex items-center justify-between gap-2 rounded-[6px] border border-line-focus bg-surface-deep px-2.5 py-2 text-[10px]">
           <span className="text-ink-secondary">MT5 not found in standard folders.</span>
           <button
             type="button"
             onClick={onBrowseFolder}
-            className="inline-flex shrink-0 items-center gap-1 rounded-[3px] bg-white px-2 py-1 text-[10px] font-semibold text-black hover:bg-neutral-200 cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-[5px] bg-white px-2 py-1 text-[10px] font-semibold text-black hover:bg-neutral-200 cursor-pointer"
           >
             <FolderSearch className="h-3 w-3" /> Browse folder…
           </button>
@@ -121,24 +140,22 @@ export function Mt5AccountFormView({
       />
 
       <div className="mt-0.5 flex items-center justify-between gap-2 border-t border-line-muted pt-3">
-        <span
-          title={`Passwords are encrypted in ${vaultName}. Temp INI is shredded after login.`}
-          className="inline-flex items-center gap-1 text-[9.5px] text-ink-muted"
-        >
-          <Lock className="h-3 w-3" /> Vault encrypted
+        <span className="inline-flex min-w-0 items-center gap-1 truncate text-[9.5px] text-ink-muted">
+          <Lock className="h-3 w-3 shrink-0" />
+          <span className="truncate">Encrypted in {vaultName}</span>
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={onCancel}
-            className="inline-flex h-[32px] items-center gap-1 rounded-[4px] border border-line bg-elevated px-3 text-[11px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink cursor-pointer"
+            className="inline-flex h-[32px] items-center gap-1 rounded-[6px] border border-line bg-elevated px-3 text-[11px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink cursor-pointer"
           >
             {canGoBack ? <><ArrowLeft className="h-3 w-3" /> Back</> : 'Cancel'}
           </button>
           <button
             type="submit"
             disabled={busy}
-            className="h-[32px] rounded-[4px] bg-white px-3.5 text-[11px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-50 cursor-pointer"
+            className="h-[32px] rounded-[6px] bg-white px-3.5 text-[11px] font-semibold text-black hover:bg-neutral-200 disabled:opacity-50 cursor-pointer"
           >
             {submitLabel}
           </button>

@@ -35,12 +35,15 @@ describe('ui-prefs-state', () => {
     useUiPrefsStore.getState().resetPrefs();
     expect(useUiPrefsStore.getState().prefs).toEqual(DEFAULT_UI_PREFS);
 
-    useUiPrefsStore.getState().updatePrefs({ appTheme: 'light', motionPreset: 'reduced', zoomSpeed: 'fast', alertSounds: false });
+    useUiPrefsStore.getState().updatePrefs({
+      appTheme: 'light', motionPreset: 'reduced', zoomSpeed: 'fast', alertSounds: false, traderName: '  Alex  ',
+    });
     expect(useUiPrefsStore.getState().prefs).toEqual({
       appTheme: 'light',
       motionPreset: 'reduced',
       zoomSpeed: 'fast',
       alertSounds: false,
+      traderName: 'Alex',
     });
 
     useUiPrefsStore.getState().resetPrefs();

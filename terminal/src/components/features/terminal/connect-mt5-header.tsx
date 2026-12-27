@@ -1,4 +1,5 @@
 import { Download, X } from 'lucide-react';
+import { DataProviderLogo } from '@/components/shared/data-provider-logo';
 import { StatusDot } from '@/components/ui/status-dot';
 import type { Mt5TerminalInfo } from '@/lib/market/market.types';
 
@@ -43,20 +44,21 @@ export function ConnectMt5Header({
         ? connected
           ? 'Switch between saved accounts or add a new login anytime.'
           : 'Pick a saved account to reconnect, or add a new MT5 login.'
-        : 'MT5 auto-boots hidden on startup and detects demo or live automatically.';
+        : 'Enter credentials for 1-click switching, or sign in directly inside MT5.';
 
   return (
-    <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3">
+    <div className="flex items-start justify-between gap-2 border-b border-line px-4 py-3.5">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
+          <DataProviderLogo provider="mt5" size="md" />
           <h2 className="text-[13px] font-semibold text-ink">{title}</h2>
           {activeTerminal && (
             <button
               type="button"
               disabled={busy}
               onClick={onInstallEa}
-              title={activeTerminal.executablePath}
-              className={`inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-0.5 font-num text-[9px] transition-colors cursor-pointer ${
+              aria-label={activeTerminal.eaInstalled ? `TaviBridge EA installed (${activeTerminal.executablePath})` : 'Install TaviBridge EA'}
+              className={`inline-flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 font-num text-[9px] transition-colors cursor-pointer ${
                 activeTerminal.eaInstalled
                   ? 'border-line bg-surface-deep text-ink-secondary hover:border-line-focus hover:text-ink'
                   : 'border-white/40 bg-white font-semibold text-black hover:bg-neutral-200'
@@ -74,13 +76,13 @@ export function ConnectMt5Header({
             </button>
           )}
         </div>
-        <p className="mt-0.5 text-[10.5px] text-ink-muted">{subtitle}</p>
+        <p className="mt-1 text-[10.5px] text-ink-muted">{subtitle}</p>
       </div>
       <button
         type="button"
         aria-label="Close modal"
         onClick={onClose}
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-ink-muted hover:bg-hover hover:text-ink cursor-pointer"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-ink-muted hover:bg-hover hover:text-ink cursor-pointer"
       >
         <X className="h-3.5 w-3.5" />
       </button>

@@ -45,7 +45,7 @@ export function SavedAccountsList({
   return (
     <div className="flex flex-col gap-2.5">
       {bridge.connected && (
-        <div className="rounded-[6px] border border-bull/35 bg-bull/8 p-3">
+        <div className="rounded-[8px] border border-bull/35 bg-bull/8 p-3">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-ink">
@@ -65,26 +65,26 @@ export function SavedAccountsList({
               type="button"
               disabled={busy}
               onClick={onDisconnect}
-              title="Disconnect & stop managed MT5"
-              className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-[3px] border border-line bg-surface px-2 text-[9.5px] font-medium text-bear-bright transition-colors hover:border-bear/60 disabled:opacity-40 cursor-pointer"
+              aria-label="Disconnect and stop managed MT5"
+              className="inline-flex h-[26px] shrink-0 items-center gap-1 rounded-[5px] border border-line bg-surface px-2.5 text-[10px] font-medium text-bear-bright transition-colors hover:border-bear/60 disabled:opacity-40 cursor-pointer"
             >
               <Power className="h-2.5 w-2.5" /> Disconnect
             </button>
           </div>
 
           {!isLinuxDesktop() && (
-            <div className="mt-2 flex items-center gap-1.5 border-t border-bull/20 pt-2">
+            <div className="mt-2.5 flex items-center gap-1.5 border-t border-bull/20 pt-2">
               <button
                 type="button"
                 onClick={onShowMt5}
-                className="inline-flex h-[22px] items-center gap-1 rounded-[3px] border border-line bg-surface px-2 text-[9.5px] text-ink-secondary hover:border-line-focus hover:text-ink cursor-pointer"
+                className="inline-flex h-[24px] items-center gap-1 rounded-[5px] border border-line bg-surface px-2.5 text-[10px] text-ink-secondary hover:border-line-focus hover:text-ink cursor-pointer"
               >
                 <ExternalLink className="h-2.5 w-2.5" /> Show MT5
               </button>
               <button
                 type="button"
                 onClick={onHideMt5}
-                className="inline-flex h-[22px] items-center gap-1 rounded-[3px] border border-line bg-surface px-2 text-[9.5px] text-ink-secondary hover:border-line-focus hover:text-ink cursor-pointer"
+                className="inline-flex h-[24px] items-center gap-1 rounded-[5px] border border-line bg-surface px-2.5 text-[10px] text-ink-secondary hover:border-line-focus hover:text-ink cursor-pointer"
               >
                 <EyeOff className="h-2.5 w-2.5" /> Hide MT5
               </button>
@@ -99,7 +99,7 @@ export function SavedAccountsList({
             <span>Saved Accounts ({accounts.length})</span>
             {hintLabel && <span className="font-normal normal-case tracking-normal">{hintLabel}</span>}
           </div>
-          <div className="max-h-[196px] divide-y divide-line-muted overflow-y-auto rounded-[5px] border border-line bg-surface-deep">
+          <div className="max-h-[196px] divide-y divide-line-muted overflow-y-auto rounded-[7px] border border-line bg-surface-deep">
             {accounts.map((acct, index) => {
               const live = isSameAsLive(acct);
               const isSwitching = switchingKey === acct.key;
@@ -131,7 +131,7 @@ export function SavedAccountsList({
                           disabled={busy}
                           onClick={() => onSwitchAccount(acct)}
                           className={cn(
-                            'inline-flex h-[26px] items-center gap-1.5 rounded-[4px] border px-2.5 text-[10px] font-semibold transition-colors disabled:opacity-40 cursor-pointer',
+                            'inline-flex h-[26px] items-center gap-1.5 rounded-[5px] border px-2.5 text-[10px] font-semibold transition-colors disabled:opacity-40 cursor-pointer',
                             isPrimaryReconnect
                               ? 'border-white bg-white text-black hover:bg-neutral-200'
                               : 'border-line bg-elevated font-medium text-ink hover:border-white/50 hover:bg-white hover:text-black',
