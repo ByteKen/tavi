@@ -1,9 +1,11 @@
 import { asNum } from './script-ta';
+import { ScriptFailure } from './script.types';
 import type { Bar } from '@/lib/market/market.types';
 import type {
-  AstStmt, HlineStyleKind, PlotStyleKind, ScriptBoxOutput, ScriptFillOutput, ScriptHlineOutput, ScriptInputDef,
-  ScriptLabelOutput, ScriptLineOutput, ScriptPlotOutput, ScriptRuntimeVal, ScriptShapeOutput, ShapeLocationKind,
-  ShapeSizeKind, ShapeStyleKind,
+  AstStmt, HlineStyleKind, PlotStyleKind, ScriptBoxOutput, ScriptEvalResult, ScriptFillOutput, ScriptHandleKind,
+  ScriptHlineOutput, ScriptInputDef, ScriptLabelOutput, ScriptLinefillOutput, ScriptLineOutput,
+  ScriptPlotCandleOutput, ScriptPlotOutput, ScriptPolylineOutput, ScriptRuntimeVal, ScriptShapeOutput,
+  ScriptTableOutput, ShapeLocationKind, ShapeSizeKind, ShapeStyleKind, StrategyBacktestSummary,
 } from './script.types';
 
 export interface OutputCollector {
@@ -20,6 +22,10 @@ export interface OutputCollector {
   boxes: Map<string, ScriptBoxOutput>;
   labels: Map<string, ScriptLabelOutput>;
   lines: Map<string, ScriptLineOutput>;
+  tables: Map<string, ScriptTableOutput>;
+  linefills: Map<string, ScriptLinefillOutput>;
+  polylines: Map<string, ScriptPolylineOutput>;
+  plotCandles: Map<string, ScriptPlotCandleOutput>;
   nextObjId: number;
   bgColors: Array<string | null>;
   barColors: Array<string | null>;
@@ -40,13 +46,17 @@ export function createOutputCollector(barCount: number): OutputCollector {
     boxes: new Map(),
     labels: new Map(),
     lines: new Map(),
+    tables: new Map(),
+    linefills: new Map(),
+    polylines: new Map(),
+    plotCandles: new Map(),
     nextObjId: 1,
     bgColors: new Array<string | null>(barCount).fill(null),
     barColors: new Array<string | null>(barCount).fill(null),
   };
 }
 
-export function isHandle(v: ScriptRuntimeVal | undefined): v is { __handle: string; handleKind: 'plot' | 'hline' | 'box' | 'label' | 'line' } {
+export function isHandle(v: ScriptRuntimeVal | undefined): v is { __handle: string; handleKind: ScriptHandleKind } {
   return typeof v === 'object' && v !== null && '__handle' in v;
 }
 
@@ -149,4 +159,44 @@ export function applyZeroBarMeta(ast: readonly AstStmt[], out: OutputCollector):
   if (a0?.kind === 'string') { out.title = a0.value; out.shortTitle = a0.value; }
   const ov = meta.expr.args.find((a) => a.name === 'overlay')?.value;
   if (ov?.kind === 'bool') out.overlay = ov.value;
+}
+
+export function buildSuccessEvalResult(
+  out: OutputCollector, tables: ScriptTableOutput[], strategySummary: StrategyBacktestSummary | undefined, durationMs: number,
+): ScriptEvalResult {
+  return {
+    ok: true, title: out.title, shortTitle: out.shortTitle, overlay: out.overlay,
+    isStrategy: out.isStrategy, signalCount: out.signalCount, strategySummary,
+    inputs: [...out.inputs.values()], plots: [...out.plots.values()], hlines: [...out.hlines.values()],
+    fills: [...out.fills.values()], shapes: [...out.shapes.values()],
+    boxes: [...out.boxes.values()].filter((b) => !b.deleted),
+    labels: [...out.labels.values()].filter((l) => !l.deleted),
+    lines: [...out.lines.values()].filter((l) => !l.deleted),
+    linefills: [...out.linefills.values()].filter((lf) => !lf.deleted),
+    polylines: [...out.polylines.values()].filter((pl) => !pl.deleted),
+    plotCandles: [...out.plotCandles.values()],
+    tables, bgColors: out.bgColors, barColors: out.barColors, error: null, durationMs,
+  };
+}
+
+export function buildErrorEvalResult(err: unknown, durationMs: number): ScriptEvalResult {
+  const sf = err instanceof ScriptFailure
+    ? err
+    : new ScriptFailure(err instanceof Error ? err.message : String(err), 1, 1);
+  return {
+    ok: false, title: 'Script Error', shortTitle: 'Error', overlay: false, isStrategy: false, signalCount: 0,
+    inputs: [], plots: [], hlines: [], fills: [], shapes: [], bgColors: [], barColors: [],
+    error: { message: sf.message, line: sf.line, col: sf.col }, durationMs,
+  };
+}
+
+/** Appends a strategy simulation entry/exit chart marker shape and increments signal count. */
+export function emitSimMarker(
+  out: OutputCollector, key: string, title: string, style: ShapeStyleKind, location: ShapeLocationKind,
+  color: string, textColor: string, barIdx: number, barTime: number, label: string,
+): void {
+  let sh = out.shapes.get(key);
+  if (!sh) { sh = { id: key, title, style, location, size: 'small', text: '', charGlyph: '', points: [] }; out.shapes.set(key, sh); }
+  sh.points.push({ barIndex: barIdx, time: barTime, value: null, color, textColor, text: label });
+  out.signalCount += 1;
 }

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { LineSeries } from 'lightweight-charts';
 import { getMarketDataset, subscribeMarketDataset } from '@/hooks/use-market-stream';
+import { extractSecondarySecuritySymbols, pineTfToTaviTimeframe } from '@/lib/backtest/backtest-secondary-loader';
 import { clearDataWindowScripts, publishDataWindowScripts } from '@/lib/market/chart-data-window-bus';
 import { computeAdaptiveScriptThrottleMs } from '@/lib/market/chart-render-perf-utils';
 import { isVisibleOnTimeframe } from '@/lib/market/indicator-settings-utils';
 import { barTimeMatchesTimeframe, timeframeSeconds } from '@/lib/market/market-series-utils';
 import { tickBus } from '@/lib/market/tick-bus';
+import { buildWorkspaceLibrariesMap } from '@/lib/script/script-imports';
+import { extractLowerTfRequests } from '@/lib/script/script-ltf';
 import { evaluateScript } from '@/lib/script/script-runtime';
 import { useIndicatorSettingsStore } from '@/stores/indicator-settings-state';
 import { getEffectiveChartBars, useReplayStore } from '@/stores/replay-state';
@@ -76,14 +79,27 @@ export function useChartScripts({
 
     const evaluateAndRender = (bars: readonly Bar[]) => {
       if (disposed) return;
-      const current = useScriptStore.getState().scripts.filter((s) => s.enabled);
+      const allScripts = useScriptStore.getState().scripts;
+      const current = allScripts.filter((s) => s.enabled);
+      const libraries = buildWorkspaceLibrariesMap(allScripts);
       const setDiagnostic = useScriptStore.getState().setDiagnostic;
 
       const allPrefs = useIndicatorSettingsStore.getState().scriptPrefs;
       const okResults: Array<{ id: string; name: string; res: ScriptEvalResult }> = [];
       let totalEvalMs = 0;
       for (const scr of current) {
-        const res = evaluateScript(scr.code, bars, { symbol, timeframe, mintick, inputOverrides: scr.inputOverrides });
+        const secondaryBars: Record<string, readonly Bar[]> = {};
+        for (const sym of extractSecondarySecuritySymbols(scr.code, symbol)) {
+          const dsBars = getMarketDataset(sym as SymbolCode, timeframe).bars;
+          if (dsBars.length > 0) secondaryBars[sym] = dsBars;
+        }
+        const lowerTfBars: Record<string, readonly Bar[]> = {};
+        for (const req of extractLowerTfRequests(scr.code, symbol, stepSec)) {
+          const taviTf = pineTfToTaviTimeframe(req.timeframe, stepSec);
+          const ltf = taviTf ? getMarketDataset(req.symbol as SymbolCode, taviTf).bars : [];
+          if (ltf.length >= 2) lowerTfBars[req.key] = ltf;
+        }
+        const res = evaluateScript(scr.code, bars, { symbol, timeframe, mintick, inputOverrides: scr.inputOverrides, secondaryBars, lowerTfBars, libraries });
         totalEvalMs += res.durationMs;
         const plotMeta = res.plots.map((p) => ({
           id: p.id, title: p.title, color: p.color, linewidth: p.linewidth, visible: p.visible,
@@ -101,7 +117,8 @@ export function useChartScripts({
       }
 
       lastEvalMs = totalEvalMs;
-      publishDataWindowScripts(okResults, bars);
+      const hiddenIds = new Set(Object.entries(allPrefs).filter(([, p]) => p?.hidden).map(([k]) => k));
+      publishDataWindowScripts(okResults, bars, hiddenIds);
       const overlays = okResults.filter((x) => x.res.overlay);
       const paneScripts = okResults.filter((x) => !x.res.overlay);
       const nextSig = JSON.stringify({

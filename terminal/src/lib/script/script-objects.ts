@@ -1,3 +1,4 @@
+import { dispatchArrayExtraCall } from './script-array-extra';
 import { asStr, isHandle } from './script-outputs';
 import { asNum } from './script-ta';
 import { ScriptFailure } from './script.types';
@@ -87,7 +88,11 @@ export function dispatchArrayCall(
     case 'avg': { let s = 0, c = 0; for (const v of arr) { const n = asNum(v); if (n !== null) { s += n; c += 1; } } return c > 0 ? s / c : null; }
     case 'min': { let b: number | null = null; for (const v of arr) { const n = asNum(v); if (n !== null && (b === null || n < b)) b = n; } return b; }
     case 'max': { let b: number | null = null; for (const v of arr) { const n = asNum(v); if (n !== null && (b === null || n > b)) b = n; } return b; }
-    default: throw new ScriptFailure(`Unsupported array.${fn}()`, loc.line, loc.col);
+    default: {
+      const extra = dispatchArrayExtraCall(fn, target, getArg, MAX_ARRAY_LEN);
+      if (extra !== undefined) return extra;
+      throw new ScriptFailure(`Unsupported array.${fn}()`, loc.line, loc.col);
+    }
   }
 }
 

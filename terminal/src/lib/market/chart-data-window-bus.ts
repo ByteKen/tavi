@@ -1,6 +1,6 @@
 import type { LinePoint } from './market-series-utils';
 import type { Bar } from './market.types';
-import type { ScriptEvalResult } from '@/lib/script/script.types';
+import type { ScriptEvalResult, ScriptTableOutput, TablePositionKind } from '@/lib/script/script.types';
 
 export interface ScriptPlotSeriesSnapshot {
   id: string;
@@ -15,6 +15,7 @@ export interface DataWindowSnapshot {
   emaByTime: Map<number, number>;
   vwapByTime: Map<number, number>;
   scriptPlots: Record<string, ScriptPlotSeriesSnapshot[]>;
+  scriptTables: ScriptTableOutput[];
   version: number;
 }
 
@@ -25,6 +26,7 @@ let state: DataWindowSnapshot = {
   emaByTime: new Map(),
   vwapByTime: new Map(),
   scriptPlots: {},
+  scriptTables: [],
   version: 0,
 };
 
@@ -67,8 +69,10 @@ export function publishDataWindowBuiltins(emaPts: readonly LinePoint[], vwapPts:
 export function publishDataWindowScripts(
   results: ReadonlyArray<{ id: string; res: ScriptEvalResult }>,
   bars: readonly Bar[],
+  hiddenIds?: ReadonlySet<string>,
 ): void {
   const scriptPlots: Record<string, ScriptPlotSeriesSnapshot[]> = {};
+  const tablesByPos = new Map<TablePositionKind, ScriptTableOutput>();
   for (const entry of results) {
     scriptPlots[entry.id] = entry.res.plots.map((pl) => {
       const byTime = new Map<number, number>();
@@ -83,13 +87,19 @@ export function publishDataWindowScripts(
       }
       return { id: pl.id, title: pl.title, color: pl.color, byTime, lastValue };
     });
+    if (!hiddenIds?.has(entry.id) && entry.res.tables) {
+      for (const tbl of entry.res.tables) {
+        tablesByPos.set(tbl.position, { ...tbl, id: `${entry.id}:${tbl.id}` });
+      }
+    }
   }
-  state = { ...state, scriptPlots };
+  const scriptTables = [...tablesByPos.values()];
+  state = { ...state, scriptPlots, scriptTables };
   if (listeners.size > 0) notify();
 }
 
 export function clearDataWindowScripts(): void {
-  if (Object.keys(state.scriptPlots).length === 0) return;
-  state = { ...state, scriptPlots: {} };
+  if (Object.keys(state.scriptPlots).length === 0 && state.scriptTables.length === 0) return;
+  state = { ...state, scriptPlots: {}, scriptTables: [] };
   if (listeners.size > 0) notify();
 }

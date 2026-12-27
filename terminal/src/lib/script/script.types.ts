@@ -1,12 +1,20 @@
 import type { EquityPoint, OpenSimulatedPosition, SimulatedTrade } from '@/lib/backtest/backtest.types';
-import type { ScriptBoxOutput, ScriptLabelOutput, ScriptLineOutput } from './script-objects.types';
+import type {
+  AstEnumMember, AstExpr, AstFnParam, AstStmt, AstSwitchArm, AstTypeField, ScriptCallArg, SrcLoc,
+} from './script-ast.types';
+import type {
+  ScriptBoxOutput, ScriptChartPoint, ScriptLabelOutput, ScriptLinefillOutput, ScriptLineOutput,
+  ScriptPlotCandleOutput, ScriptPolylineOutput, ScriptTableOutput,
+} from './script-objects.types';
 
-export type { ScriptBoxOutput, ScriptLabelOutput, ScriptLineOutput } from './script-objects.types';
-
-/**
- * Pure domain types for Tavi's clean-room local indicator Script engine
- * (compatible with common Pine Script v5 indicator syntax; strictly read-only).
- */
+export type {
+  AstEnumMember, AstExpr, AstFnParam, AstStmt, AstSwitchArm, AstTypeField, ScriptCallArg, SrcLoc,
+};
+export type {
+  ScriptBoxOutput, ScriptChartPoint, ScriptLabelOutput, ScriptLinefillOutput, ScriptLineOutput,
+  ScriptPlotCandleOutput, ScriptPlotCandlePoint, ScriptPolylineOutput, ScriptTableCell,
+  ScriptTableOutput, TablePositionKind,
+} from './script-objects.types';
 
 export interface StrategyCostOptions {
   initialCapital?: number;
@@ -16,6 +24,9 @@ export interface StrategyCostOptions {
   halfSpread?: number;
   slippage?: number;
   commissionPerLot?: number;
+  fillTiming?: 'next_open' | 'on_close';
+  intrabarMode?: 'ohlc_4tick' | 'sl_first';
+  useBarMagnifier?: boolean;
   fromTime?: number | null;
   toTime?: number | null;
 }
@@ -25,6 +36,8 @@ export interface StrategyBacktestSummary {
   finalEquity: number;
   netProfit: number;
   totalCommission: number;
+  riskFreeRate?: number;
+  magnifierBarsUsed?: number;
   trades: SimulatedTrade[];
   equityCurve: EquityPoint[];
   openPosition: OpenSimulatedPosition | null;
@@ -46,31 +59,11 @@ export interface ScriptInputDef {
   options?: string[];
 }
 
-export type PlotStyleKind =
-  | 'line'
-  | 'linebr'
-  | 'stepline'
-  | 'histogram'
-  | 'columns'
-  | 'area'
-  | 'circles'
-  | 'cross';
-
+export type PlotStyleKind = 'line' | 'linebr' | 'stepline' | 'histogram' | 'columns' | 'area' | 'circles' | 'cross';
 export type HlineStyleKind = 'solid' | 'dashed' | 'dotted';
-
 export type ShapeStyleKind =
-  | 'triangleup'
-  | 'triangledown'
-  | 'circle'
-  | 'cross'
-  | 'xcross'
-  | 'square'
-  | 'diamond'
-  | 'labelup'
-  | 'labeldown'
-  | 'flag'
-  | 'arrowup'
-  | 'arrowdown';
+  | 'triangleup' | 'triangledown' | 'circle' | 'cross' | 'xcross' | 'square'
+  | 'diamond' | 'labelup' | 'labeldown' | 'flag' | 'arrowup' | 'arrowdown';
 
 export type ShapeLocationKind = 'abovebar' | 'belowbar' | 'top' | 'bottom' | 'absolute';
 export type ShapeSizeKind = 'tiny' | 'small' | 'normal' | 'large';
@@ -155,6 +148,10 @@ export interface ScriptEvalResult {
   boxes?: ScriptBoxOutput[];
   labels?: ScriptLabelOutput[];
   lines?: ScriptLineOutput[];
+  tables?: ScriptTableOutput[];
+  linefills?: ScriptLinefillOutput[];
+  polylines?: ScriptPolylineOutput[];
+  plotCandles?: ScriptPlotCandleOutput[];
   bgColors: Array<string | null>;
   barColors: Array<string | null>;
   error: ScriptEvalError | null;
@@ -172,61 +169,42 @@ export interface SavedScript {
   updatedAt: number;
 }
 
-export interface ScriptCallArg {
-  name: string | null;
-  value: AstExpr;
+export type ScriptHandleKind = 'plot' | 'hline' | 'box' | 'label' | 'line' | 'table' | 'linefill' | 'polyline';
+
+export interface ScriptEnumVal {
+  readonly __enum: string;
+  readonly name: string;
+  readonly title: string;
 }
 
-export interface SrcLoc {
-  line: number;
-  col: number;
+export interface ScriptMapEntry {
+  key: ScriptRuntimeVal;
+  val: ScriptRuntimeVal;
 }
 
-export interface AstSwitchArm {
-  match: AstExpr | null;
-  body: AstStmt[];
+export interface ScriptMapVal {
+  readonly __map: Map<string, ScriptMapEntry>;
 }
 
-export type AstExpr =
-  | { kind: 'number'; value: number; loc: SrcLoc }
-  | { kind: 'string'; value: string; loc: SrcLoc }
-  | { kind: 'color'; value: string; loc: SrcLoc }
-  | { kind: 'bool'; value: boolean; loc: SrcLoc }
-  | { kind: 'na'; loc: SrcLoc }
-  | { kind: 'ident'; name: string; loc: SrcLoc }
-  | { kind: 'member'; object: AstExpr; prop: string; loc: SrcLoc }
-  | { kind: 'index'; target: AstExpr; index: AstExpr; loc: SrcLoc }
-  | { kind: 'unary'; op: '-' | '+' | 'not'; expr: AstExpr; loc: SrcLoc }
-  | { kind: 'binary'; op: string; left: AstExpr; right: AstExpr; loc: SrcLoc }
-  | { kind: 'ternary'; cond: AstExpr; thenExpr: AstExpr; elseExpr: AstExpr; loc: SrcLoc }
-  | { kind: 'call'; callee: AstExpr; args: ScriptCallArg[]; callId: number; loc: SrcLoc }
-  | { kind: 'tuple'; items: AstExpr[]; loc: SrcLoc }
-  | { kind: 'if-expr'; cond: AstExpr; thenBody: AstStmt[]; elseBody: AstStmt[] | null; loc: SrcLoc }
-  | { kind: 'switch'; subject: AstExpr | null; arms: AstSwitchArm[]; loc: SrcLoc };
-
-export interface AstFnParam {
-  name: string;
-  defaultValue: AstExpr | null;
+export interface ScriptMatrixData {
+  rows: number;
+  cols: number;
+  data: ScriptRuntimeVal[];
 }
 
-export type AstStmt =
-  | { kind: 'var-decl'; name: string; persistent: boolean; value: AstExpr; loc: SrcLoc }
-  | { kind: 'tuple-decl'; names: string[]; value: AstExpr; loc: SrcLoc }
-  | { kind: 'reassign'; name: string; value: AstExpr; loc: SrcLoc }
-  | { kind: 'fn-decl'; name: string; params: AstFnParam[]; body: AstStmt[]; loc: SrcLoc }
-  | { kind: 'if'; cond: AstExpr; thenBody: AstStmt[]; elseBody: AstStmt[] | null; loc: SrcLoc }
-  | { kind: 'for'; iter: string; start: AstExpr; end: AstExpr; step: AstExpr | null; body: AstStmt[]; loc: SrcLoc }
-  | { kind: 'expr'; expr: AstExpr; loc: SrcLoc };
-
-export type ScriptHandleKind = 'plot' | 'hline' | 'box' | 'label' | 'line';
+export interface ScriptMatrixVal {
+  readonly __matrix: ScriptMatrixData;
+}
 
 export type ScriptRuntimeVal =
-  | number
-  | boolean
-  | string
-  | null
+  | number | boolean | string | null
   | { readonly __tuple: readonly ScriptRuntimeVal[] }
   | { readonly __array: ScriptRuntimeVal[] }
+  | ScriptMapVal
+  | ScriptMatrixVal
+  | ScriptEnumVal
+  | { readonly __udt: string; readonly fields: Record<string, ScriptRuntimeVal> }
+  | { readonly __point: ScriptChartPoint }
   | { readonly __handle: string; readonly handleKind: ScriptHandleKind };
 
 export class ScriptFailure extends Error {

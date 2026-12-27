@@ -1,21 +1,29 @@
 import { timeframeSeconds } from '@/lib/market/market-series-utils';
-import { readBarSource, readTimePartMs, SOURCE_NAMES } from './script-builtins';
+import { readBarBuiltinVar } from './script-builtins';
 import {
-  dispatchScriptCall, evalBinaryNum, isTruthyVal, makeArgGetter, resolveMemberAccess,
+  evalBinaryNum, extractCallee, invokeCallNode, isNestedBuiltinNamespace, isTruthyVal, isTupleVal, resolveMemberAccess,
 } from './script-call-dispatch';
+import { alignCrossSymbolIndices, inferBarStepSec, resampleBarsForHtf, resolveSecondaryBars } from './script-htf-resample';
+import { BREAK_SIGNAL, CONTINUE_SIGNAL, createScope, execLoopStmt } from './script-loop-exec';
+import { equalsRuntimeVal } from './script-map';
+import { assignUdtField } from './script-oop';
 import { asStr, createOutputCollector } from './script-outputs';
 import { createStrategySimState } from './script-strategy-sim';
 import { asNum } from './script-ta';
+import { alignSyntheticBarsToPrimary, buildHeikinAshiBars, buildRenkoBars, parseSyntheticTicker } from './script-ticker';
+import { parsePineTimeframeSec } from './script-time';
+import { ScriptFailure } from './script.types';
 import type { Bar, Timeframe } from '@/lib/market/market.types';
 import type { UserFn } from './script-call-dispatch';
-import type { AstExpr, ScriptCallArg, ScriptInputValue, ScriptRuntimeVal } from './script.types';
+import type { ImportedLibBundle } from './script-imports';
+import type { RuntimeScope } from './script-loop-exec';
+import type { UserEnumDef } from './script-map';
+import type { UserMethodDef, UserTypeDef } from './script-oop';
+import type { ArgGetter } from './script-outputs';
+import type { AstExpr, AstStmt, ScriptCallArg, ScriptInputValue, ScriptRuntimeVal, SrcLoc } from './script.types';
 
-export interface ResampledHtfSeries {
-  htfBars: Bar[];
-  htfIdxAtBar: number[];
-  closedHtfIdxAtBar: number[];
-  sameOrLowerTf: boolean;
-}
+export { parsePineTimeframeSec, resampleBarsForHtf };
+export type { ResampledHtfSeries } from './script-htf-resample';
 
 export interface SecurityEvalEnv {
   symbol: string;
@@ -23,184 +31,218 @@ export interface SecurityEvalEnv {
   mintick: number;
   overrides: Record<string, ScriptInputValue>;
   userFns: Map<string, UserFn>;
+  userTypes: Map<string, UserTypeDef>;
+  userMethods: Map<string, UserMethodDef[]>;
+  userEnums?: Map<string, UserEnumDef>;
+  importedLibs?: Map<string, ImportedLibBundle>;
   outerVars: ReadonlyMap<string, ScriptRuntimeVal>;
+  secondaryBars?: Record<string, readonly Bar[]>;
+  lowerTfBars?: Record<string, readonly Bar[]>;
+  magnifierBars?: readonly Bar[];
+  tickStep?: (loc: SrcLoc) => void;
 }
 
-export function parsePineTimeframeSec(raw: string, chartStepSec: number): number {
-  const s = raw.trim();
-  if (!s) return chartStepSec;
-  if (/^\d+$/.test(s)) return Math.max(60, Number(s) * 60);
-  const m = /^(\d*)([mhdwMHDW])$/.exec(s);
-  if (!m) return chartStepSec;
-  const qty = Math.max(1, m[1] ? Number(m[1]) : 1);
-  const unit = m[2];
-  if (unit === 'm') return qty * 60;
-  if (unit === 'h' || unit === 'H') return qty * 3600;
-  if (unit === 'd' || unit === 'D') return qty * 86_400;
-  if (unit === 'w' || unit === 'W') return qty * 7 * 86_400;
-  if (unit === 'M') return qty * 30 * 86_400;
-  return chartStepSec;
-}
+const MAX_SEC_STEPS_PER_BAR = 25_000;
 
-export function resampleBarsForHtf(bars: readonly Bar[], htfSec: number, chartStepSec: number): ResampledHtfSeries {
-  if (bars.length === 0 || htfSec <= chartStepSec) {
-    const idx = bars.map((_, i) => i);
-    return { htfBars: [...bars], htfIdxAtBar: idx, closedHtfIdxAtBar: idx, sameOrLowerTf: true };
-  }
-  const htfBars: Bar[] = [];
-  const htfIdxAtBar: number[] = new Array(bars.length);
-  for (let i = 0; i < bars.length; i += 1) {
-    const b = bars[i];
-    const bucket = Math.floor(b.time / htfSec) * htfSec;
-    const prev = htfBars[htfBars.length - 1];
-    if (!prev || prev.time !== bucket) {
-      htfBars.push({ time: bucket, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume });
-    } else {
-      if (b.high > prev.high) prev.high = b.high;
-      if (b.low < prev.low) prev.low = b.low;
-      prev.close = b.close;
-      prev.volume += b.volume;
-    }
-    htfIdxAtBar[i] = htfBars.length - 1;
-  }
-  const closedHtfIdxAtBar: number[] = new Array(bars.length);
-  for (let i = 0; i < bars.length; i += 1) {
-    const curIdx = htfIdxAtBar[i];
-    const nextIdx = i + 1 < bars.length ? htfIdxAtBar[i + 1] : curIdx;
-    closedHtfIdxAtBar[i] = nextIdx > curIdx ? curIdx : curIdx - 1;
-  }
-  return { htfBars, htfIdxAtBar, closedHtfIdxAtBar, sameOrLowerTf: false };
-}
-
-/**
- * Evaluates a `request.security(..., tf, expr, lookahead)` call once across locally resampled HTF bars
- * and returns a per-LTF-bar value array mapped with strict non-repainting alignment.
- */
-export function evaluateSecuritySeries(
-  bars: readonly Bar[],
-  tfStr: string,
-  expr: AstExpr,
-  lookaheadOn: boolean,
-  env: SecurityEvalEnv,
+/** Evaluates a Pine expression bar-by-bar across an arbitrary bar series (shared by `request.security` & `security_lower_tf`). */
+export function evaluateExprOnSeries(
+  seriesBars: readonly Bar[], effStep: number, symLabel: string, expr: AstExpr, env: SecurityEvalEnv,
 ): ScriptRuntimeVal[] {
-  const chartStep = timeframeSeconds(env.timeframe);
-  const htfSec = parsePineTimeframeSec(tfStr, chartStep);
-  const { htfBars, htfIdxAtBar, closedHtfIdxAtBar, sameOrLowerTf } = resampleBarsForHtf(bars, htfSec, chartStep);
+  const out = createOutputCollector(seriesBars.length), sim = createStrategySimState();
+  const taStore = new Map<string, unknown>(), callHistory = new Map<string, ScriptRuntimeVal[]>();
+  const varHistory = new Map<string, ScriptRuntimeVal[]>(), persistentInit = new Set<string>(), persistentVal = new Map<string, ScriptRuntimeVal>();
+  const scopes: RuntimeScope[] = [];
+  let barIdx = 0, callDepth = 0, loopDepth = 0, secBarSteps = 0, callPrefix = 'sec';
 
-  const out = createOutputCollector(htfBars.length);
-  const sim = createStrategySimState();
-  const taStore = new Map<string, unknown>();
-  const callHistory = new Map<string, ScriptRuntimeVal[]>();
-  let barIdx = 0;
+  const tickSecStep = (loc: SrcLoc) => {
+    secBarSteps += 1;
+    if (secBarSteps > MAX_SEC_STEPS_PER_BAR) {
+      throw new ScriptFailure('Execution limit exceeded (possible infinite loop)', loc.line, loc.col);
+    }
+    env.tickStep?.(loc);
+  };
 
-  const readBuiltin = (name: string, atBar: number): ScriptRuntimeVal | undefined => {
-    const b = htfBars[atBar];
-    if (!b) return null;
-    if ((SOURCE_NAMES as readonly string[]).includes(name)) return readBarSource(b, name);
-    if (name === 'time') return b.time * 1000;
-    const tp = readTimePartMs(b.time * 1000, name);
-    if (tp !== undefined) return tp;
-    if (name === 'bar_index') return atBar;
-    return name === 'last_bar_index' ? Math.max(0, htfBars.length - 1) : undefined;
+  const recordVar = (k: string, v: ScriptRuntimeVal) => {
+    let arr = varHistory.get(k);
+    if (!arr) { arr = new Array<ScriptRuntimeVal>(barIdx).fill(null); varHistory.set(k, arr); }
+    arr[barIdx] = v;
+  };
+  const lookupVar = (n: string): ScriptRuntimeVal | undefined => {
+    for (let i = scopes.length - 1; i >= 0; i -= 1) if (scopes[i].vars.has(n)) return scopes[i].vars.get(n);
+    return undefined;
+  };
+  const invokeUserFn = (ufn: UserFn, name: string, siteKey: string, getArg: ArgGetter, loc: SrcLoc): ScriptRuntimeVal => {
+    if (callDepth >= 24) throw new ScriptFailure(`Max call depth exceeded in '${name}'`, loc.line, loc.col);
+    const local = createScope();
+    ufn.params.forEach((p, idx) => {
+      const passed = getArg(idx, p.name);
+      const pv = passed !== undefined ? passed : (p.defaultValue ? evalNode(p.defaultValue) : null);
+      local.vars.set(p.name, pv); recordVar(`${siteKey}:${p.name}`, pv);
+    });
+    const prev = callPrefix; callPrefix = siteKey; callDepth += 1; scopes.push(local);
+    try { return execBlock(ufn.body); } finally { scopes.pop(); callDepth -= 1; callPrefix = prev; }
   };
 
   const makeDc = () => ({
-    bars: htfBars,
-    barIdx,
-    symbol: env.symbol,
-    timeframe: env.timeframe,
-    mintick: env.mintick,
-    callPrefix: 'sec',
-    out,
-    sim,
-    taStore,
-    overrides: env.overrides,
-    userFns: env.userFns,
-    invokeUserFn: () => null,
+    bars: seriesBars, barIdx, symbol: symLabel, timeframe: env.timeframe, mintick: env.mintick,
+    callPrefix, out, sim, taStore, overrides: env.overrides, userFns: env.userFns,
+    userTypes: env.userTypes, userMethods: env.userMethods,
+    userEnums: env.userEnums ?? new Map(), importedLibs: env.importedLibs ?? new Map(),
+    lookupVar, evalExpr: evalNode, invokeUserFn,
   });
 
   const evalNode = (e: AstExpr): ScriptRuntimeVal => {
+    tickSecStep(e.loc);
     switch (e.kind) {
       case 'number': case 'string': case 'color': case 'bool': return e.value;
       case 'na': return null;
       case 'ident': {
-        const b = readBuiltin(e.name, barIdx);
-        if (b !== undefined) return b;
-        return env.outerVars.get(e.name) ?? null;
+        const lv = lookupVar(e.name);
+        if (lv !== undefined) return lv;
+        const b = readBarBuiltinVar(seriesBars, effStep, e.name, barIdx);
+        return b !== undefined ? b : (env.outerVars.get(e.name) ?? null);
       }
       case 'member': return resolveMemberAccess(makeDc(), e.object, e.prop, e.loc);
       case 'index': {
         const off = asNum(evalNode(e.index));
-        const back = off !== null && off >= 0 ? Math.floor(off) : -1;
-        const target = barIdx - back;
+        const back = off !== null && off >= 0 ? Math.floor(off) : -1, target = barIdx - back;
         if (e.target.kind === 'call') {
           const cur = evalNode(e.target);
-          if (back < 0 || target < 0) return null;
-          return back === 0 ? cur : (callHistory.get(`sec:${e.target.callId}`)?.[target] ?? null);
+          return back < 0 || target < 0 ? null : back === 0 ? cur : (callHistory.get(`${callPrefix}:${e.target.callId}`)?.[target] ?? null);
         }
         if (back < 0 || target < 0) return null;
         if (e.target.kind === 'ident') {
           if (back === 0) return evalNode(e.target);
-          return readBuiltin(e.target.name, target) ?? env.outerVars.get(e.target.name) ?? null;
+          const vh = varHistory.get(`${callPrefix}:${e.target.name}`) ?? varHistory.get(e.target.name);
+          return vh ? (vh[target] ?? null) : (readBarBuiltinVar(seriesBars, effStep, e.target.name, target) ?? env.outerVars.get(e.target.name) ?? null);
         }
         return back === 0 ? evalNode(e.target) : null;
       }
-      case 'unary': {
-        const v = evalNode(e.expr);
-        if (e.op === 'not') return !isTruthyVal(v);
-        const n = asNum(v);
-        return n === null ? null : (e.op === '-' ? -n : n);
-      }
+      case 'unary': { const v = evalNode(e.expr); if (e.op === 'not') return !isTruthyVal(v); const n = asNum(v); return n === null ? null : e.op === '-' ? -n : n; }
       case 'binary':
         if (e.op === 'and') return isTruthyVal(evalNode(e.left)) && isTruthyVal(evalNode(e.right));
         if (e.op === 'or') return isTruthyVal(evalNode(e.left)) || isTruthyVal(evalNode(e.right));
         return evalBinaryNum(e.op, evalNode(e.left), evalNode(e.right));
       case 'ternary': return isTruthyVal(evalNode(e.cond)) ? evalNode(e.thenExpr) : evalNode(e.elseExpr);
       case 'tuple': return { __tuple: e.items.map(evalNode) };
+      case 'if-expr': return isTruthyVal(evalNode(e.cond)) ? execBlock(e.thenBody) : (e.elseBody ? execBlock(e.elseBody) : null);
+      case 'switch': {
+        const subj = e.subject ? evalNode(e.subject) : null;
+        for (const arm of e.arms) { if (arm.match === null) return execBlock(arm.body); const mv = evalNode(arm.match); if (e.subject ? equalsRuntimeVal(subj, mv) : isTruthyVal(mv)) return execBlock(arm.body); }
+        return null;
+      }
+      case 'loop-expr': return execLoopStmt(e.stmt, loopCb);
       case 'call': {
-        const siteKey = `sec:${e.callId}`;
-        const ns = e.callee.kind === 'member' && e.callee.object.kind === 'ident' ? e.callee.object.name : null;
-        const fn = e.callee.kind === 'member' ? e.callee.prop : e.callee.kind === 'ident' ? e.callee.name : '';
+        const siteKey = `${callPrefix}:${e.callId}`, { ns, fn } = extractCallee(e.callee);
         const evaluated = e.args.map((a) => evalNode(a.value));
-        const res = dispatchScriptCall(makeDc(), ns, fn, siteKey, e.callId, evaluated, makeArgGetter(e.args, evaluated), e.loc);
+        const recv = e.callee.kind === 'member'
+          ? (e.callee.object.kind === 'ident' ? lookupVar(e.callee.object.name) : !isNestedBuiltinNamespace(ns, env.importedLibs) ? evalNode(e.callee.object) : undefined)
+          : undefined;
+        const res = invokeCallNode(makeDc(), e.callee, e.args, evaluated, recv, ns, fn, siteKey, e.callId, e.loc);
         let hist = callHistory.get(siteKey);
         if (!hist) { hist = new Array<ScriptRuntimeVal>(barIdx).fill(null); callHistory.set(siteKey, hist); }
         hist[barIdx] = res;
         return res;
       }
-      default: return null;
     }
   };
 
-  const htfVals: ScriptRuntimeVal[] = new Array(htfBars.length);
-  for (barIdx = 0; barIdx < htfBars.length; barIdx += 1) {
-    htfVals[barIdx] = evalNode(expr);
-  }
+  const execBlock = (stmts: readonly AstStmt[]): ScriptRuntimeVal => {
+    let last: ScriptRuntimeVal = null;
+    for (const s of stmts) {
+      tickSecStep(s.loc);
+      if (s.kind === 'break' || s.kind === 'continue') { if (loopDepth <= 0) throw new ScriptFailure(`'${s.kind}' outside loop`, s.loc.line, s.loc.col); throw s.kind === 'break' ? BREAK_SIGNAL : CONTINUE_SIGNAL; }
+      if (s.kind === 'var-decl') {
+        const sc = scopes[scopes.length - 1];
+        let v: ScriptRuntimeVal;
+        if (s.persistent) { const pk = `${callPrefix}:${s.stmtId}:${s.name}`; v = persistentInit.has(pk) ? (persistentVal.get(pk) ?? null) : evalNode(s.value); if (!persistentInit.has(pk)) { persistentInit.add(pk); persistentVal.set(pk, v); } sc.persistKeys.set(s.name, pk); }
+        else v = evalNode(s.value);
+        sc.vars.set(s.name, v); recordVar(`${callPrefix}:${s.name}`, v); last = v;
+      } else if (s.kind === 'tuple-decl') {
+        const v = evalNode(s.value), items = isTupleVal(v) ? v.__tuple : [v], sc = scopes[scopes.length - 1];
+        s.names.forEach((n, i) => { if (n !== '_') { sc.vars.set(n, items[i] ?? null); recordVar(`${callPrefix}:${n}`, items[i] ?? null); } });
+        last = v;
+      } else if (s.kind === 'reassign') {
+        last = evalNode(s.value);
+        for (let i = scopes.length - 1; i >= 0; i -= 1) if (scopes[i].vars.has(s.name)) { scopes[i].vars.set(s.name, last); const pk = scopes[i].persistKeys.get(s.name); if (pk) persistentVal.set(pk, last); recordVar(`${callPrefix}:${s.name}`, last); break; }
+      } else if (s.kind === 'member-reassign') {
+        const t = evalNode(s.target); last = evalNode(s.value); assignUdtField(t, s.prop, last, s.loc);
+      } else if (s.kind === 'if') { last = isTruthyVal(evalNode(s.cond)) ? execBlock(s.thenBody) : (s.elseBody ? execBlock(s.elseBody) : null); }
+      else if (s.kind === 'for' || s.kind === 'for-in' || s.kind === 'while') { last = execLoopStmt(s, loopCb); }
+      else if (s.kind === 'expr') last = evalNode(s.expr);
+    }
+    return last;
+  };
+  const loopCb = { scopes, maxLoopIters: 5_000, evalExpr: evalNode, isTruthy: isTruthyVal, execBlock, onEnterLoop: () => { loopDepth += 1; }, onExitLoop: () => { loopDepth -= 1; } };
 
-  return bars.map((_, i) => {
-    const idx = sameOrLowerTf || lookaheadOn ? htfIdxAtBar[i] : closedHtfIdxAtBar[i];
-    return idx >= 0 && idx < htfVals.length ? htfVals[idx] : null;
+  const vals: ScriptRuntimeVal[] = new Array(seriesBars.length);
+  for (barIdx = 0; barIdx < seriesBars.length; barIdx += 1) {
+    secBarSteps = 0;
+    scopes.length = 0; scopes.push(createScope());
+    vals[barIdx] = evalNode(expr);
+  }
+  return vals;
+}
+
+/** Evaluates `request.security(symbol, tf, expr, gaps, lookahead)` with cross-symbol, synthetic tickers, UDFs, and gap mode. */
+export function evaluateSecuritySeries(
+  bars: readonly Bar[], symStr: string, tfStr: string, expr: AstExpr,
+  gapsOn: boolean, lookaheadOn: boolean, env: SecurityEvalEnv,
+): ScriptRuntimeVal[] {
+  const chartStep = timeframeSeconds(env.timeframe);
+  const htfSec = parsePineTimeframeSec(tfStr, chartStep);
+  const synth = parseSyntheticTicker(symStr);
+  const secLookup = resolveSecondaryBars(synth.symbol, env.symbol, env.secondaryBars);
+  if (secLookup.isCrossSymbol && (!secLookup.bars || secLookup.bars.length === 0)) {
+    return new Array<ScriptRuntimeVal>(bars.length).fill(null);
+  }
+  const srcBars = secLookup.bars ?? bars;
+  const srcStep = secLookup.isCrossSymbol ? inferBarStepSec(srcBars, chartStep) : chartStep;
+  const { htfBars: baseHtfBars, htfIdxAtBar, closedHtfIdxAtBar, sameOrLowerTf } = resampleBarsForHtf(srcBars, htfSec, srcStep);
+  const effStep = sameOrLowerTf ? srcStep : htfSec;
+
+  const evalBars = synth.kind === 'heikinashi'
+    ? buildHeikinAshiBars(baseHtfBars)
+    : synth.kind === 'renko'
+      ? buildRenkoBars(baseHtfBars, synth.renkoStyle ?? 'ATR', synth.renkoParam ?? 14)
+      : baseHtfBars;
+
+  const htfVals = evaluateExprOnSeries(evalBars, effStep, secLookup.symLabel, expr, env);
+  const indices = synth.kind === 'renko'
+    ? alignSyntheticBarsToPrimary(bars, evalBars)
+    : secLookup.isCrossSymbol
+      ? alignCrossSymbolIndices(bars, evalBars, effStep, chartStep, lookaheadOn)
+      : bars.map((_, i) => (sameOrLowerTf || lookaheadOn ? htfIdxAtBar[i] : closedHtfIdxAtBar[i]));
+
+  let prevMapped = -1;
+  return indices.map((idx) => {
+    const val = idx >= 0 && idx < htfVals.length ? htfVals[idx] : null;
+    if (gapsOn) {
+      const fresh = idx >= 0 && idx !== prevMapped;
+      if (idx >= 0) prevMapped = idx;
+      return fresh ? val : null;
+    }
+    return val;
   });
 }
 
-/** Resolves and caches a `request.security(symbol, tf, expr, ...)` call for the current bar. */
+/** Resolves and caches a `request.security(symbol, tf, expr, gaps, lookahead)` call for the current bar. */
 export function resolveSecurityCall(
-  siteKey: string,
-  args: readonly ScriptCallArg[],
-  bars: readonly Bar[],
-  barIdx: number,
-  cache: Map<string, ScriptRuntimeVal[]>,
-  evalArg: (expr: AstExpr) => ScriptRuntimeVal,
-  env: SecurityEvalEnv,
+  siteKey: string, args: readonly ScriptCallArg[], bars: readonly Bar[], barIdx: number,
+  cache: Map<string, ScriptRuntimeVal[]>, evalArg: (expr: AstExpr) => ScriptRuntimeVal, env: SecurityEvalEnv,
 ): ScriptRuntimeVal {
+  const symVal = asStr(evalArg(args[0].value)) ?? env.symbol;
   const tfVal = asStr(evalArg(args[1].value)) ?? '';
+  const gapsArg = args.find((a) => a.name === 'gaps') ?? args[3];
+  const rawGaps = gapsArg ? evalArg(gapsArg.value) : null;
+  const gapsOn = rawGaps === 'gaps_on' || rawGaps === true;
   const laArg = args.find((a) => a.name === 'lookahead') ?? args[4];
   const rawLa = laArg ? evalArg(laArg.value) : null;
   const laOn = rawLa === 'lookahead_on' || rawLa === 1 || rawLa === true;
-  const cacheKey = `${siteKey}|${tfVal}|${laOn ? 1 : 0}`;
+  const cacheKey = `${siteKey}|${symVal}|${tfVal}|${gapsOn ? 1 : 0}|${laOn ? 1 : 0}`;
   let series = cache.get(cacheKey);
   if (!series) {
-    series = evaluateSecuritySeries(bars, tfVal, args[2].value, laOn, env);
+    series = evaluateSecuritySeries(bars, symVal, tfVal, args[2].value, gapsOn, laOn, env);
     cache.set(cacheKey, series);
   }
   return series[barIdx] ?? null;

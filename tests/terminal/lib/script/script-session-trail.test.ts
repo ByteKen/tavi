@@ -35,13 +35,14 @@ describe('Pine session time built-ins, trailing stops, and loop resilience', () 
     });
     expect(report.error).toBeNull();
     expect(report.trades).toHaveLength(1);
-    expect(new Date(report.trades[0].entryTime * 1000).getUTCHours()).toBe(8);
-    expect(new Date(report.trades[0].exitTime * 1000).getUTCHours()).toBe(12);
+    // Signal triggers at 08:00 / 12:00 UTC; default TradingView next-bar open fills at 09:00 / 13:00 UTC.
+    expect(new Date(report.trades[0].entryTime * 1000).getUTCHours()).toBe(9);
+    expect(new Date(report.trades[0].exitTime * 1000).getUTCHours()).toBe(13);
   });
 
   it('activates and ratchets strategy.exit trailing stops without intrabar lookahead', () => {
     const baseSec = Date.UTC(2026, 0, 5, 8, 0, 0) / 1000;
-    const opens  = [100,   100,   101, 105, 111, 116, 117, 112];
+    const opens  = [100,   100,   100, 105, 111, 116, 117, 112];
     const closes = [100,   100,   104, 110, 115, 118, 113, 110];
     const highs  = [100.5, 100.5, 105, 111, 116, 120, 117, 112];
     const lows   = [99.5,  99.5,  100, 104, 109, 114, 112, 108];

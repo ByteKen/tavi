@@ -3,6 +3,7 @@ import {
   taHighest, taHma, taLinreg, taLowest, taRma, taRsi, taSma, taStdev, taTr,
   taVariance, taVwma, taWma,
 } from './script-ta';
+import { dispatchTaPhase3Call } from './script-ta-phase3';
 import { makeTuple, taDmi, taPivot, taSar, taSupertrend, taVwap } from './script-ta-stateful';
 import type { TaSeriesStore } from './script-ta';
 import type { ScriptRuntimeVal } from './script.types';
@@ -26,7 +27,13 @@ export function dispatchTaCall(
     case 'rsi': return taRsi(ctx, key, asNum(getArg(0, 'source')), asNum(getArg(1, 'length')) ?? 14);
     case 'tr': return taTr(ctx, Boolean(getArg(0, 'handle_na')));
     case 'atr': return taAtr(ctx, key, asNum(getArg(0, 'length')) ?? 14);
-    case 'vwap': return taVwap(ctx, key, asNum(getArg(0, 'source')) ?? hlc3);
+    case 'vwap': {
+      const anchorRaw = getArg(1, 'anchor');
+      const multRaw = getArg(2, 'stdev_mult');
+      const anchor = anchorRaw === undefined || anchorRaw === null ? undefined : Boolean(anchorRaw);
+      const stdevMult = multRaw === undefined ? undefined : asNum(multRaw);
+      return taVwap(ctx, key, asNum(getArg(0, 'source')) ?? hlc3, anchor, stdevMult);
+    }
     case 'macd': {
       const src = asNum(getArg(0, 'source'));
       const fast = taEma(ctx, `${key}:f`, src, asNum(getArg(1, 'fastlen')) ?? 12);
@@ -142,8 +149,8 @@ export function dispatchTaCall(
       const occ = Math.max(0, Math.floor(asNum(getArg(2, 'occurrence')) ?? 0));
       let hits = ctx.store.get(key) as Array<number | null> | undefined;
       if (!hits) { hits = []; ctx.store.set(key, hits); }
-      if (Boolean(getArg(0, 'condition'))) hits.unshift(asNum(getArg(1, 'source')));
-      return occ < hits.length ? hits[occ] : null;
+      if (Boolean(getArg(0, 'condition'))) hits.push(asNum(getArg(1, 'source')));
+      return occ < hits.length ? hits[hits.length - 1 - occ] : null;
     }
     case 'pivothigh': {
       const a2 = getArg(2, 'rightbars');
@@ -160,6 +167,6 @@ export function dispatchTaCall(
     case 'supertrend': return taSupertrend(ctx, key, asNum(getArg(0, 'factor')) ?? 3, asNum(getArg(1, 'atrPeriod')) ?? 10);
     case 'dmi': return taDmi(ctx, key, asNum(getArg(0, 'diLength')) ?? 14, asNum(getArg(1, 'adxSmoothing')) ?? 14);
     case 'sar': return taSar(ctx, key, asNum(getArg(0, 'start')) ?? 0.02, asNum(getArg(1, 'inc')) ?? 0.02, asNum(getArg(2, 'max')) ?? 0.2);
-    default: return undefined;
+    default: return dispatchTaPhase3Call(fn, ctx, key, getArg);
   }
 }

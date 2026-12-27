@@ -69,6 +69,10 @@ export interface PineValidationReport {
     boxes: number;
     labels: number;
     lines: number;
+    tables: number;
+    linefills: number;
+    polylines: number;
+    plotCandles: number;
     signals: number;
   };
   backtest?: PineValidationBacktestSummary | null;
@@ -77,8 +81,6 @@ export interface PineValidationReport {
 }
 
 const WARNING_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\btable\./, '`table.*` is not supported in Tavi’s local Pine runtime.'],
-  [/\bpolyline\./, '`polyline.*` is not supported in Tavi’s local Pine runtime.'],
   [/\bmap\./, '`map.*` is not supported in Tavi’s local Pine runtime.'],
   [/\bmatrix\./, '`matrix.*` is not supported in Tavi’s local Pine runtime.'],
   [/\bshortname\s*=/, 'Use Pine v5 `shorttitle=` instead of `shortname=`.'],
@@ -168,6 +170,10 @@ export function validatePineScriptLocally(params: {
     boxes: res.boxes?.length ?? 0,
     labels: res.labels?.length ?? 0,
     lines: res.lines?.length ?? 0,
+    tables: res.tables?.length ?? 0,
+    linefills: res.linefills?.length ?? 0,
+    polylines: res.polylines?.length ?? 0,
+    plotCandles: res.plotCandles?.length ?? 0,
     signals: res.signalCount,
   };
 

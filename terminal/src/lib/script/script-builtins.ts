@@ -1,9 +1,15 @@
 import { colorFromGradient, colorNew, colorRgb, NAMED_COLORS } from './script-colors';
+import { isEnumVal } from './script-map';
 import { asStr } from './script-outputs';
+import { evalStrCall } from './script-str';
 import { asNum } from './script-ta';
+import { isTimePartFn, readTimePartMs } from './script-time';
 import type { Bar } from '@/lib/market/market.types';
+import type { UserEnumDef } from './script-map';
 import type { ArgGetter, OutputCollector } from './script-outputs';
 import type { ScriptInputKind, ScriptInputValue, ScriptRuntimeVal } from './script.types';
+
+export { evalStrCall, isTimePartFn, readTimePartMs };
 
 export const NAMESPACE_CONSTANTS: Record<string, Record<string, ScriptRuntimeVal>> = {
   color: NAMED_COLORS,
@@ -23,7 +29,14 @@ export const NAMESPACE_CONSTANTS: Record<string, Record<string, ScriptRuntimeVal
   location: { abovebar: 'abovebar', belowbar: 'belowbar', top: 'top', bottom: 'bottom', absolute: 'absolute' },
   size: { auto: 'small', tiny: 'tiny', small: 'small', normal: 'normal', large: 'large', huge: 'large' },
   extend: { none: 'none', left: 'left', right: 'right', both: 'both' },
-  format: { inherit: 'inherit', price: 'price', volume: 'volume', percent: 'percent' },
+  format: { inherit: 'inherit', price: 'price', volume: 'volume', percent: 'percent', mintick: 'mintick' },
+  order: { ascending: 'ascending', descending: 'descending' },
+  position: {
+    top_left: 'top_left', top_center: 'top_center', top_right: 'top_right',
+    middle_left: 'middle_left', middle_center: 'middle_center', middle_right: 'middle_right',
+    bottom_left: 'bottom_left', bottom_center: 'bottom_center', bottom_right: 'bottom_right',
+  },
+  font: { family_default: 'default', family_monospace: 'monospace' },
   xloc: { bar_index: 'bar_index', bar_time: 'bar_time' },
   yloc: { price: 'price', abovebar: 'abovebar', belowbar: 'belowbar' },
   barmerge: { lookahead_off: 'lookahead_off', lookahead_on: 'lookahead_on', gaps_off: 'gaps_off', gaps_on: 'gaps_on' },
@@ -41,32 +54,15 @@ export const NAMESPACE_CONSTANTS: Record<string, Record<string, ScriptRuntimeVal
     style_triangledown: 'triangledown', style_xcross: 'xcross', style_cross: 'cross',
     style_square: 'square', style_flag: 'flag',
   },
-  text: { align_left: 'left', align_center: 'center', align_right: 'right' },
+  text: {
+    align_left: 'left', align_center: 'center', align_right: 'right',
+    align_top: 'top', align_bottom: 'bottom', wrap_auto: 'auto', wrap_none: 'none',
+    format_none: 'none', format_bold: 'bold', format_italic: 'italic',
+  },
   dayofweek: { sunday: 1, monday: 2, tuesday: 3, wednesday: 4, thursday: 5, friday: 6, saturday: 7 },
 };
 
 export const SOURCE_NAMES = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4', 'hlcc4', 'volume'] as const;
-const TIME_PART_NAMES = new Set(['hour', 'minute', 'second', 'dayofweek', 'dayofmonth', 'month', 'year']);
-
-/** Evaluates Pine v5 UTC calendar/session built-ins (`hour`, `minute`, `dayofweek`, `dayofmonth`, `month`, `year`). */
-export function readTimePartMs(unixMs: number, name: string): number | undefined {
-  if (!TIME_PART_NAMES.has(name) || !Number.isFinite(unixMs)) return undefined;
-  const d = new Date(unixMs);
-  switch (name) {
-    case 'hour': return d.getUTCHours();
-    case 'minute': return d.getUTCMinutes();
-    case 'second': return d.getUTCSeconds();
-    case 'dayofweek': return d.getUTCDay() + 1;
-    case 'dayofmonth': return d.getUTCDate();
-    case 'month': return d.getUTCMonth() + 1;
-    case 'year': return d.getUTCFullYear();
-    default: return undefined;
-  }
-}
-
-export function isTimePartFn(name: string): boolean {
-  return TIME_PART_NAMES.has(name);
-}
 
 export function readBarSource(bar: Bar, name: string): number {
   switch (name) {
@@ -130,18 +126,6 @@ export function evalColorCall(fn: string, getArg: ArgGetter): ScriptRuntimeVal |
   return undefined;
 }
 
-export function evalStrCall(fn: string, vals: readonly ScriptRuntimeVal[]): ScriptRuntimeVal | undefined {
-  if (fn === 'tostring') return vals[0] === null || vals[0] === undefined ? 'NaN' : String(vals[0]);
-  if (fn === 'length') return typeof vals[0] === 'string' ? vals[0].length : 0;
-  if (fn === 'upper') return typeof vals[0] === 'string' ? vals[0].toUpperCase() : '';
-  if (fn === 'lower') return typeof vals[0] === 'string' ? vals[0].toLowerCase() : '';
-  if (fn === 'contains') return typeof vals[0] === 'string' && typeof vals[1] === 'string' ? vals[0].includes(vals[1]) : false;
-  if (fn === 'format' && typeof vals[0] === 'string') {
-    return vals[0].replace(/\{(\d+)(?:,[^}]*)?\}/g, (_, idx) => String(vals[Number(idx) + 1] ?? ''));
-  }
-  return undefined;
-}
-
 export function registerInput(
   out: OutputCollector,
   overrides: Record<string, ScriptInputValue>,
@@ -165,4 +149,62 @@ export function registerInput(
   }
   if (kind === 'source') return readBarSource(bar, String(def.value));
   return def.value;
+}
+
+/** Evaluates Pine `input.*` / `input(...)` declarations and registers input metadata. */
+export function dispatchInputCall(
+  out: OutputCollector,
+  overrides: Record<string, ScriptInputValue>,
+  ns: string | null,
+  fn: string,
+  callId: number,
+  getArg: ArgGetter,
+  bar: Bar,
+  userEnums?: ReadonlyMap<string, UserEnumDef>,
+): ScriptRuntimeVal {
+  const defRaw = getArg(0, 'defval');
+  const title = asStr(getArg(1, 'title')) ?? `Input ${out.inputs.size + 1}`;
+  if (ns === 'input' && fn === 'enum' && isEnumVal(defRaw)) {
+    const enumDef = userEnums?.get(defRaw.__enum);
+    const optsVal = getArg(2, 'options');
+    const enumOpts = typeof optsVal === 'object' && optsVal !== null && '__tuple' in optsVal
+      ? optsVal.__tuple.filter(isEnumVal)
+      : (enumDef?.members ?? [defRaw]);
+    const optionTitles = enumOpts.map((e) => e.title);
+    const chosen = String(registerInput(out, overrides, `in_${callId}`, 'string', defRaw.title, title, { options: optionTitles }, bar) ?? defRaw.title);
+    return enumDef?.byTitle.get(chosen) ?? enumDef?.byName.get(chosen) ?? enumOpts.find((e) => e.title === chosen || e.name === chosen) ?? defRaw;
+  }
+  const min = asNum(getArg(2, 'minval')) ?? undefined;
+  const max = asNum(getArg(3, 'maxval')) ?? undefined;
+  const step = asNum(getArg(4, 'step')) ?? undefined;
+  const optsVal = getArg(2, 'options');
+  const options = typeof optsVal === 'object' && optsVal !== null && '__tuple' in optsVal
+    ? optsVal.__tuple.map((x) => String(x ?? ''))
+    : undefined;
+  const kind: ScriptInputKind = ns === 'input'
+    ? (fn === 'int' || fn === 'float' || fn === 'bool' || fn === 'string' || fn === 'color'
+      ? fn
+      : fn === 'timeframe' || fn === 'session' || fn === 'symbol' ? 'string' : 'float')
+    : typeof defRaw === 'boolean' ? 'bool'
+      : typeof defRaw === 'string' ? (defRaw.startsWith('#') ? 'color' : 'string')
+        : Number.isInteger(defRaw) ? 'int' : 'float';
+  const defVal: ScriptInputValue = kind === 'bool'
+    ? Boolean(defRaw)
+    : (kind === 'string' || kind === 'color') ? String(defRaw ?? '') : (asNum(defRaw) ?? 0);
+  return registerInput(out, overrides, `in_${callId}`, kind, defVal, title, { min, max, step, options }, bar);
+}
+
+/** Reads bar-level built-in identifiers (`close`, `hlc3`, `time`, `time_close`, `hour`, `bar_index`, `last_bar_index`). */
+export function readBarBuiltinVar(
+  bars: readonly Bar[], chartStepSec: number, name: string, atBar: number,
+): ScriptRuntimeVal | undefined {
+  const b = bars[atBar];
+  if (!b) return null;
+  if ((SOURCE_NAMES as readonly string[]).includes(name)) return readBarSource(b, name);
+  if (name === 'time') return b.time * 1000;
+  if (name === 'time_close') return (b.time + chartStepSec) * 1000;
+  const tp = readTimePartMs(b.time * 1000, name);
+  if (tp !== undefined) return tp;
+  if (name === 'bar_index') return atBar;
+  return name === 'last_bar_index' ? Math.max(0, bars.length - 1) : undefined;
 }

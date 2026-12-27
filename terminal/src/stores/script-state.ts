@@ -70,11 +70,8 @@ interface ScriptStore {
   activeId: string;
   draftCode: string;
   revision: number;
-  openInputsSeq: number;
   diagnostics: Record<string, ScriptDiagnostic>;
   selectScript: (id: string) => void;
-  requestOpenInputs: (id: string) => void;
-  clearOpenInputs: () => void;
   updateDraft: (code: string) => void;
   saveScript: (enableOnChart?: boolean, resolvedTitle?: string) => void;
   toggleScriptEnabled: (id: string) => void;
@@ -98,7 +95,6 @@ export const useScriptStore = create<ScriptStore>((set, get) => ({
   activeId: initial.activeId,
   draftCode: initialDraft,
   revision: 1,
-  openInputsSeq: 0,
   diagnostics: {},
 
   selectScript: (id) => {
@@ -107,13 +103,6 @@ export const useScriptStore = create<ScriptStore>((set, get) => ({
     set({ activeId: id, draftCode: target.code });
     writeStored(get().scripts, id);
   },
-  requestOpenInputs: (id) => {
-    const target = get().scripts.find((s) => s.id === id);
-    if (!target) return;
-    set((s) => ({ activeId: id, draftCode: target.code, openInputsSeq: s.openInputsSeq + 1 }));
-    writeStored(get().scripts, id);
-  },
-  clearOpenInputs: () => set({ openInputsSeq: 0 }),
   updateDraft: (draftCode) => set({ draftCode }),
   saveScript: (enableOnChart, resolvedTitle) => {
     const { scripts, activeId, draftCode, revision } = get();

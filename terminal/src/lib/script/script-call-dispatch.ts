@@ -1,18 +1,40 @@
-import { evalColorCall, evalMathCall, evalStrCall, isTimePartFn, NAMESPACE_CONSTANTS, readTimePartMs, registerInput, SOURCE_NAMES } from './script-builtins';
-import { dispatchArrayCall, dispatchBoxCall, dispatchLabelCall, dispatchLineCall, isArrayVal } from './script-objects';
-import { asStr, isHandle, recordFill, recordHline, recordPlot, recordShape } from './script-outputs';
-import { dispatchStrategyCall, handleStrategyDecl, resolveStrategyMember } from './script-strategy-sim';
+import { timeframeSeconds } from '@/lib/market/market-series-utils';
+import {
+  dispatchInputCall, evalColorCall, evalMathCall, evalStrCall, isTimePartFn, readTimePartMs,
+} from './script-builtins';
+import { dispatchMapCall, equalsRuntimeVal } from './script-map';
+import { dispatchMatrixCall } from './script-matrix';
+import {
+  extractCallee, invokeCallNode as invokeCallWithMember, isNestedBuiltinNamespace, makeArgGetter, resolveMemberAccess,
+} from './script-member-resolve';
+import { dispatchArrayCall, dispatchBoxCall, dispatchLabelCall, dispatchLineCall } from './script-objects';
+import { asStr, recordFill, recordHline, recordPlot, recordShape } from './script-outputs';
+import {
+  dispatchChartPointCall, dispatchLinefillCall, dispatchPolylineCall, recordPlotCandle,
+} from './script-primitives-extra';
+import { dispatchStrategyCall, handleStrategyDecl } from './script-strategy-dispatch';
+import { dispatchClosedTradesCall, dispatchOpenTradesCall } from './script-strategy-inspect';
 import { asNum } from './script-ta';
 import { dispatchTaCall } from './script-ta-extra';
+import { dispatchTableCall } from './script-table';
+import { dispatchTickerCall } from './script-ticker';
+import { dispatchTimeframeCall, evalTimeCall, evalTimestampCall } from './script-time';
 import { ScriptFailure } from './script.types';
 import type { Bar, Timeframe } from '@/lib/market/market.types';
+import type { ImportedLibBundle } from './script-imports';
+import type { UserEnumDef } from './script-map';
+import type { UserMethodDef, UserTypeDef } from './script-oop';
 import type { ArgGetter, OutputCollector } from './script-outputs';
 import type { StrategySimState } from './script-strategy-sim';
 import type { AstExpr, AstFnParam, AstStmt, ScriptCallArg, ScriptInputValue, ScriptRuntimeVal, SrcLoc } from './script.types';
 
+export { extractCallee, isNestedBuiltinNamespace, makeArgGetter, resolveMemberAccess };
+
 export interface UserFn {
   params: AstFnParam[];
   body: AstStmt[];
+  libFns?: ReadonlyMap<string, UserFn>;
+  libImports?: ReadonlyMap<string, ImportedLibBundle>;
 }
 
 export interface DispatchContext {
@@ -27,6 +49,14 @@ export interface DispatchContext {
   readonly taStore: Map<string, unknown>;
   readonly overrides: Record<string, ScriptInputValue>;
   readonly userFns: Map<string, UserFn>;
+  readonly userTypes: Map<string, UserTypeDef>;
+  readonly userMethods: Map<string, UserMethodDef[]>;
+  readonly userEnums: Map<string, UserEnumDef>;
+  readonly importedLibs: Map<string, ImportedLibBundle>;
+  readonly activeLibFns?: ReadonlyMap<string, UserFn>;
+  readonly activeLibImports?: ReadonlyMap<string, ImportedLibBundle>;
+  readonly lookupVar: (name: string) => ScriptRuntimeVal | undefined;
+  readonly evalExpr: (expr: AstExpr) => ScriptRuntimeVal;
   readonly invokeUserFn: (fn: UserFn, name: string, siteKey: string, getArg: ArgGetter, loc: SrcLoc) => ScriptRuntimeVal;
 }
 
@@ -41,62 +71,23 @@ export function isTruthyVal(v: ScriptRuntimeVal | undefined): boolean {
   return true;
 }
 
-export function makeArgGetter(rawArgs: readonly ScriptCallArg[], evaluated: readonly ScriptRuntimeVal[]): ArgGetter {
-  return (idx, ...names) => {
-    for (const n of names) {
-      const hit = rawArgs.findIndex((a) => a.name === n);
-      if (hit !== -1) return evaluated[hit];
-    }
-    let pos = 0;
-    for (let i = 0; i < rawArgs.length; i += 1) {
-      if (rawArgs[i].name === null) {
-        if (pos === idx) return evaluated[i];
-        pos += 1;
-      }
-    }
-    return undefined;
-  };
-}
-
-export function sourceNameFromExpr(expr: AstExpr): string {
-  return expr.kind === 'ident' && (SOURCE_NAMES as readonly string[]).includes(expr.name) ? expr.name : 'close';
-}
-
-export function extractCallee(callee: AstExpr): { ns: string | null; fn: string } {
-  if (callee.kind === 'ident') return { ns: null, fn: callee.name };
-  if (callee.kind !== 'member') return { ns: null, fn: '' };
-  const obj = callee.object;
-  const ns = obj.kind === 'ident'
-    ? obj.name
-    : obj.kind === 'member' && obj.object.kind === 'ident' ? `${obj.object.name}.${obj.prop}` : null;
-  return { ns, fn: callee.prop };
-}
-
 export function invokeCallNode(
   dc: DispatchContext, callee: AstExpr, args: readonly ScriptCallArg[], evaluated: readonly ScriptRuntimeVal[],
   recv: ScriptRuntimeVal | undefined, ns: string | null, fn: string, siteKey: string, callId: number, loc: SrcLoc,
 ): ScriptRuntimeVal {
-  if (recv !== undefined && (isArrayVal(recv) || (isHandle(recv) && (recv.handleKind === 'box' || recv.handleKind === 'label' || recv.handleKind === 'line')))) {
-    const mNs = isArrayVal(recv) ? 'array' : recv.handleKind;
-    const mVals = [recv, ...evaluated];
-    return dispatchScriptCall(dc, mNs, fn, siteKey, callId, mVals, makeArgGetter([{ name: null, value: callee }, ...args], mVals), loc);
-  }
-  const getArg = makeArgGetter(args, evaluated);
-  const defArg = (ns === 'input' && fn === 'source') || (!ns && fn === 'input')
-    ? (args.find((a) => a.name === 'defval') ?? args.find((a) => a.name === null)) : undefined;
-  const isSrc = (ns === 'input' && fn === 'source')
-    || (!ns && fn === 'input' && defArg?.value.kind === 'ident' && (SOURCE_NAMES as readonly string[]).includes(defArg.value.name));
-  if (isSrc) {
-    const title = asStr(getArg(1, 'title')) ?? `Source ${dc.out.inputs.size + 1}`;
-    return registerInput(dc.out, dc.overrides, `in_${callId}`, 'source', defArg ? sourceNameFromExpr(defArg.value) : 'close', title, { options: [...SOURCE_NAMES] }, dc.bars[dc.barIdx]);
-  }
-  return dispatchScriptCall(dc, ns, fn, siteKey, callId, evaluated, getArg, loc);
+  return invokeCallWithMember(dc, callee, args, evaluated, recv, ns, fn, siteKey, callId, loc, dispatchScriptCall);
 }
 
+const MAX_STRING_LEN = 65_536;
+
 export function evalBinaryNum(op: string, l: ScriptRuntimeVal, r: ScriptRuntimeVal): ScriptRuntimeVal {
-  if (op === '==') return l === r;
-  if (op === '!=') return l !== r;
-  if (op === '+' && (typeof l === 'string' || typeof r === 'string')) return `${l ?? ''}${r ?? ''}`;
+  if (op === '==') return equalsRuntimeVal(l, r);
+  if (op === '!=') return !equalsRuntimeVal(l, r);
+  if (op === '+' && (typeof l === 'string' || typeof r === 'string')) {
+    const out = `${l ?? ''}${r ?? ''}`;
+    if (out.length > MAX_STRING_LEN) throw new ScriptFailure(`String exceeded max length (${MAX_STRING_LEN})`);
+    return out;
+  }
   const ln = asNum(l), rn = asNum(r);
   if (ln === null || rn === null) return op === '<' || op === '>' || op === '<=' || op === '>=' ? false : null;
   if (op === '+') return ln + rn;
@@ -110,55 +101,28 @@ export function evalBinaryNum(op: string, l: ScriptRuntimeVal, r: ScriptRuntimeV
   return op === '>=' ? ln >= rn : null;
 }
 
-export function resolveMemberAccess(dc: DispatchContext, obj: AstExpr, prop: string, loc: SrcLoc): ScriptRuntimeVal {
-  if (obj.kind === 'ident') {
-    if (Object.prototype.hasOwnProperty.call(NAMESPACE_CONSTANTS, obj.name)) {
-      const nsTable = NAMESPACE_CONSTANTS[obj.name];
-      if (Object.prototype.hasOwnProperty.call(nsTable, prop)) return nsTable[prop];
-    }
-    if (obj.name === 'syminfo') {
-      if (prop === 'ticker' || prop === 'tickerid' || prop === 'root') return dc.symbol;
-      if (prop === 'pointvalue') return dc.sim.pnlMult;
-      return prop === 'mintick' ? dc.mintick : '';
-    }
-    if (obj.name === 'timeframe') {
-      if (prop === 'period') return dc.timeframe;
-      if (prop === 'isintraday') return !dc.timeframe.endsWith('D') && !dc.timeframe.endsWith('W') && !dc.timeframe.endsWith('M');
-      if (prop === 'isdaily') return dc.timeframe.endsWith('D');
-      if (prop === 'isweekly') return dc.timeframe.endsWith('W');
-      return prop === 'ismonthly' ? dc.timeframe.endsWith('M') : false;
-    }
-    if (obj.name === 'barstate') {
-      if (prop === 'isfirst') return dc.barIdx === 0;
-      if (prop === 'islast') return dc.barIdx === dc.bars.length - 1;
-      return prop === 'isconfirmed' ? dc.barIdx < dc.bars.length - 1 : false;
-    }
-    if (obj.name === 'strategy') {
-      const sv = resolveStrategyMember(dc.sim, dc.bars[dc.barIdx], prop);
-      if (sv !== undefined) return sv;
-    }
-    if (obj.name === 'ta' && (prop === 'tr' || prop === 'vwap' || prop === 'obv')) {
-      return dispatchTaCall(prop, { bars: dc.bars, barIdx: dc.barIdx, store: dc.taStore }, `${dc.callPrefix}:ta.${prop}`, () => undefined) ?? null;
-    }
-  }
-  if (obj.kind === 'member' && obj.object.kind === 'ident' && obj.object.name === 'strategy') {
-    const sv = resolveStrategyMember(dc.sim, dc.bars[dc.barIdx], prop, obj.prop);
-    if (sv !== undefined) return sv;
-  }
-  throw new ScriptFailure(`Unknown property '.${prop}'`, loc.line, loc.col);
-}
-
 export function dispatchScriptCall(
   dc: DispatchContext, ns: string | null, fn: string, siteKey: string, callId: number,
   evaluated: readonly ScriptRuntimeVal[], getArg: ArgGetter, loc: SrcLoc,
 ): ScriptRuntimeVal {
-  if (!ns && fn === 'strategy') return handleStrategyDecl(dc.sim, dc.out, dc.barIdx, getArg);
+  if (!ns && fn === 'strategy') return handleStrategyDecl(dc.sim, dc.out, dc.barIdx, getArg, dc.mintick);
+  if (!ns && (fn === 'time' || fn === 'time_close')) {
+    return evalTimeCall(dc.bars, dc.barIdx, timeframeSeconds(dc.timeframe), fn === 'time_close', getArg);
+  }
+  if (!ns && fn === 'timestamp') return evalTimestampCall(evaluated);
   if (!ns && isTimePartFn(fn)) {
     const barMs = (dc.bars[dc.barIdx]?.time ?? 0) * 1000;
-    return readTimePartMs(asNum(getArg(0, 'time')) ?? barMs, fn) ?? null;
+    return readTimePartMs(asNum(getArg(0, 'time')) ?? barMs, fn, asStr(getArg(1, 'timezone'))) ?? null;
   }
-  if (ns === 'strategy') return dispatchStrategyCall(dc.sim, dc.out, fn, dc.bars[dc.barIdx], dc.barIdx, getArg);
-  if (ns === 'strategy.risk') { dc.out.isStrategy = true; return null; }
+  if (ns === 'timeframe') {
+    const r = dispatchTimeframeCall(dc.bars, dc.barIdx, dc.timeframe, fn, getArg);
+    if (r !== undefined) return r;
+    throw new ScriptFailure(`Unsupported timeframe.${fn}()`, loc.line, loc.col);
+  }
+  if (ns === 'strategy') return dispatchStrategyCall(dc.sim, dc.out, fn, dc.bars[dc.barIdx], dc.barIdx, getArg, dc.mintick, false);
+  if (ns === 'strategy.risk') return dispatchStrategyCall(dc.sim, dc.out, fn, dc.bars[dc.barIdx], dc.barIdx, getArg, dc.mintick, true);
+  if (ns === 'strategy.closedtrades') return dispatchClosedTradesCall(dc.sim, fn, getArg);
+  if (ns === 'strategy.opentrades') return dispatchOpenTradesCall(dc.sim, dc.bars[dc.barIdx], fn, getArg);
   const taCtx = { bars: dc.bars, barIdx: dc.barIdx, store: dc.taStore };
   if (ns === 'ta') {
     const r = dispatchTaCall(fn, taCtx, siteKey, getArg);
@@ -181,34 +145,30 @@ export function dispatchScriptCall(
     throw new ScriptFailure(`Unsupported color.${fn}()`, loc.line, loc.col);
   }
   if (ns === 'array') return dispatchArrayCall(fn, evaluated, getArg, loc);
+  if (ns === 'map') return dispatchMapCall(fn, getArg, loc);
+  if (ns === 'matrix') return dispatchMatrixCall(fn, getArg, loc);
+  if (ns === 'ticker') return dispatchTickerCall(fn, getArg, loc);
   if (ns === 'box') return dispatchBoxCall(dc.out, fn, getArg, loc);
   if (ns === 'label') return dispatchLabelCall(dc.out, fn, getArg, loc);
   if (ns === 'line') return dispatchLineCall(dc.out, fn, getArg, loc);
+  if (ns === 'table') return dispatchTableCall(dc.out, fn, getArg, loc);
+  if (ns === 'linefill') return dispatchLinefillCall(dc.out, fn, getArg, loc);
+  if (ns === 'polyline') return dispatchPolylineCall(dc.out, fn, getArg, loc);
+  if (ns === 'chart.point') return dispatchChartPointCall(fn, dc.bars[dc.barIdx], dc.barIdx, getArg, loc);
   if (ns === 'str') {
-    const r = evalStrCall(fn, evaluated);
+    const r = evalStrCall(fn, evaluated, dc.mintick);
     if (r !== undefined) return r;
     throw new ScriptFailure(`Unsupported str.${fn}()`, loc.line, loc.col);
   }
   if (ns === 'input' || (!ns && fn === 'input')) {
-    const defRaw = getArg(0, 'defval');
-    const title = asStr(getArg(1, 'title')) ?? `Input ${dc.out.inputs.size + 1}`;
-    const min = asNum(getArg(2, 'minval')) ?? undefined;
-    const max = asNum(getArg(3, 'maxval')) ?? undefined;
-    const step = asNum(getArg(4, 'step')) ?? undefined;
-    const optsVal = getArg(2, 'options');
-    const options = isTupleVal(optsVal) ? optsVal.__tuple.map((x) => String(x ?? '')) : undefined;
-    const kind = ns === 'input'
-      ? (fn === 'int' || fn === 'float' || fn === 'bool' || fn === 'string' || fn === 'color' ? fn : fn === 'timeframe' || fn === 'session' || fn === 'symbol' ? 'string' : 'float')
-      : typeof defRaw === 'boolean' ? 'bool' : typeof defRaw === 'string' ? (defRaw.startsWith('#') ? 'color' : 'string') : Number.isInteger(defRaw) ? 'int' : 'float';
-    const defVal = kind === 'bool' ? Boolean(defRaw) : (kind === 'string' || kind === 'color') ? String(defRaw ?? '') : (asNum(defRaw) ?? 0);
-    return registerInput(dc.out, dc.overrides, `in_${callId}`, kind, defVal, title, { min, max, step, options }, dc.bars[dc.barIdx]);
+    return dispatchInputCall(dc.out, dc.overrides, ns, fn, callId, getArg, dc.bars[dc.barIdx], dc.userEnums);
   }
   if (!ns) {
-    if (fn === 'indicator' || fn === 'study') {
+    if (fn === 'indicator' || fn === 'study' || fn === 'library') {
       if (dc.barIdx === 0) {
         dc.out.title = asStr(getArg(0, 'title')) ?? dc.out.title;
         dc.out.shortTitle = asStr(getArg(1, 'shorttitle', 'shortname')) ?? dc.out.title;
-        dc.out.overlay = Boolean(getArg(2, 'overlay'));
+        dc.out.overlay = fn === 'library' ? false : Boolean(getArg(2, 'overlay'));
       }
       return null;
     }
@@ -216,6 +176,7 @@ export function dispatchScriptCall(
     if (fn === 'hline') return recordHline(dc.out, `h_${callId}`, getArg);
     if (fn === 'fill') return recordFill(dc.out, `f_${callId}`, dc.barIdx, dc.bars.length, getArg);
     if (fn === 'plotshape' || fn === 'plotchar') return recordShape(dc.out, `s_${callId}`, dc.barIdx, dc.bars, fn === 'plotchar', getArg);
+    if (fn === 'plotcandle' || fn === 'plotbar') return recordPlotCandle(dc.out, `pc_${callId}`, dc.barIdx, dc.bars[dc.barIdx].time, dc.bars.length, fn === 'plotbar', getArg);
     if (fn === 'bgcolor') { const c = asStr(getArg(0, 'color')); if (c) dc.out.bgColors[dc.barIdx] = c; return null; }
     if (fn === 'barcolor') { const c = asStr(getArg(0, 'color')); if (c) dc.out.barColors[dc.barIdx] = c; return null; }
     if (fn === 'nz') { const x = getArg(0, 'source'); return x === null || x === undefined ? (getArg(1, 'replacement') ?? 0) : x; }
@@ -237,7 +198,7 @@ export function dispatchScriptCall(
     const taHit = dispatchTaCall(fn, taCtx, siteKey, getArg);
     if (taHit !== undefined) return taHit;
 
-    const ufn = dc.userFns.get(fn);
+    const ufn = dc.activeLibFns?.get(fn) ?? dc.userFns.get(fn);
     if (ufn) return dc.invokeUserFn(ufn, fn, siteKey, getArg, loc);
   }
   throw new ScriptFailure(`Unknown function '${ns ? `${ns}.` : ''}${fn}()'`, loc.line, loc.col);

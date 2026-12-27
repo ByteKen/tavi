@@ -58,4 +58,24 @@ describe('Script sandbox hardening', () => {
     expect(blocked.ok).toBe(false);
     expect(blocked.error?.message).toMatch(/Execution limit exceeded/i);
   }, 15_000);
+
+  it('resets per-bar step budget inside request.security across 40,000 primary bars without false infinite-loop errors', () => {
+    const deepBars: Bar[] = Array.from({ length: 40_000 }, (_, i) => {
+      const base = 3600 + Math.sin(i * 0.03) * 24;
+      return { time: 1_700_000_000 + i * 900, open: base, high: base + 3, low: base - 3, close: base + (i % 2 === 0 ? 1 : -1), volume: 100 };
+    });
+    const htfStrat = [
+      '//@version=5',
+      'strategy("Gold 1H Donchian", overlay=true)',
+      '[hHi, hLo, hEma] = request.security(syminfo.tickerid, "60", [ta.highest(high, 20)[1], ta.lowest(low, 20)[1], ta.ema(close, 50)])',
+      'plot(hEma)',
+      'if not na(hHi) and close > hHi and strategy.position_size == 0',
+      '    strategy.entry("L", strategy.long, qty=0.1)',
+      'if not na(hLo) and close < hLo and strategy.position_size > 0',
+      '    strategy.close("L")',
+    ].join('\n');
+    const res = evaluateScript(htfStrat, deepBars, { symbol: 'GOLD', timeframe: '15m', mintick: 0.01 });
+    expect(res.ok, res.error?.message).toBe(true);
+    expect(res.isStrategy).toBe(true);
+  }, 15_000);
 });

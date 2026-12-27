@@ -147,7 +147,7 @@ plot(strategy.equity, title="equity", color=color.red, linewidth=2, style=plot.s
       { time: 1180, open: 110, high: 110, low: 105, close: 106, volume: 10 },
     ];
     const code = `
-strategy("Bracket Sim", overlay=true)
+strategy("Bracket Sim", overlay=true, process_orders_on_close=true)
 if bar_index == 0
     strategy.entry("L1", strategy.long)
     strategy.exit("TP1", from_entry="L1", limit=110, stop=95, comment="HitTP")

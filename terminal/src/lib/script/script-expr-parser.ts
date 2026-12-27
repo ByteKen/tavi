@@ -60,6 +60,8 @@ export class ParserCursor {
 export interface BlockExprParsers {
   parseIf: () => Extract<AstStmt, { kind: 'if' }>;
   parseSwitch: () => Extract<AstExpr, { kind: 'switch' }>;
+  parseFor: () => Extract<AstStmt, { kind: 'for' | 'for-in' }>;
+  parseWhile: () => Extract<AstStmt, { kind: 'while' }>;
 }
 
 export function parseExpression(cur: ParserCursor, bp: BlockExprParsers): AstExpr {
@@ -69,6 +71,14 @@ export function parseExpression(cur: ParserCursor, bp: BlockExprParsers): AstExp
   }
   if (cur.peek().kind === 'kw' && cur.peek().value === 'switch') {
     return bp.parseSwitch();
+  }
+  if (cur.peek().kind === 'kw' && cur.peek().value === 'for') {
+    const stmt = bp.parseFor();
+    return { kind: 'loop-expr', stmt, loc: stmt.loc };
+  }
+  if (cur.peek().kind === 'kw' && cur.peek().value === 'while') {
+    const stmt = bp.parseWhile();
+    return { kind: 'loop-expr', stmt, loc: stmt.loc };
   }
   return parseTernary(cur, bp);
 }
@@ -139,12 +149,18 @@ function parsePostfix(cur: ParserCursor, bp: BlockExprParsers): AstExpr {
   while (true) {
     if (cur.match('punct', '.')) {
       expr = { kind: 'member', object: expr, prop: cur.expectIdentOrType(), loc: expr.loc };
-      // Support Pine v5 generic constructors such as `array.new<box>()` / `array.new<float>(0)`
+      // Support Pine v5/v6 generic constructors such as `array.new<box>()`, `map.new<string, float>()`, `matrix.new<float>(2, 2)`
       if (expr.prop === 'new' && cur.peek().kind === 'op' && cur.peek().value === '<') {
         let k = 1;
-        while (cur.peek(k).kind !== 'eof' && !(cur.peek(k).kind === 'op' && cur.peek(k).value === '>') && k < 6) k += 1;
-        if (cur.peek(k).kind === 'op' && cur.peek(k).value === '>' && cur.peek(k + 1).kind === 'punct' && cur.peek(k + 1).value === '(') {
-          cur.pos += k + 1;
+        let angleDepth = 1;
+        while (cur.peek(k).kind !== 'eof' && angleDepth > 0 && k < 20) {
+          const tk = cur.peek(k);
+          if (tk.kind === 'op' && tk.value === '<') angleDepth += 1;
+          else if (tk.kind === 'op' && tk.value === '>') angleDepth -= 1;
+          k += 1;
+        }
+        if (angleDepth === 0 && cur.peek(k).kind === 'punct' && cur.peek(k).value === '(') {
+          cur.pos += k;
         }
       }
     } else if (cur.match('punct', '(')) {

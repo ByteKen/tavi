@@ -2,6 +2,9 @@ import { mergeBgColorRuns, resolveVisibleBarBounds } from '@/lib/market/chart-re
 import {
   buildBarCoordAnchor, drawScriptBoxes, drawScriptLabels, drawScriptLines,
 } from './script-objects-renderer';
+import {
+  drawScriptLinefills, drawScriptPlotCandles, drawScriptPolylines,
+} from './script-primitives-extra-renderer';
 import { drawScriptShapes } from './script-shape-renderer';
 import type {
   IChartApi, IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi,
@@ -145,6 +148,8 @@ export class ScriptCanvasPrimitive implements ISeriesPrimitive<Time> {
       }
     }
 
+    drawScriptLinefills(ctx, w, h, bars, results, chart, series, anchor);
+    drawScriptPolylines(ctx, w, h, bars, results, chart, series, anchor);
     drawScriptBoxes(ctx, w, h, bars, results, chart, series, anchor);
     ctx.restore();
   }
@@ -160,12 +165,11 @@ export class ScriptCanvasPrimitive implements ISeriesPrimitive<Time> {
     ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip();
 
     if (results.length > 0 && anchor) {
+      const i0 = bounds ? bounds.i0 : 0;
+      const i1 = bounds ? bounds.i1 : bars.length - 1;
+      drawScriptPlotCandles(ctx, w, h, results, series, anchor, i0, i1);
       drawScriptLines(ctx, w, h, bars, results, chart, series, anchor);
-      drawScriptShapes(
-        ctx, w, h, bars, results, chart, series, anchor,
-        bounds ? bounds.i0 : 0,
-        bounds ? bounds.i1 : bars.length - 1,
-      );
+      drawScriptShapes(ctx, w, h, bars, results, chart, series, anchor, i0, i1);
       drawScriptLabels(ctx, w, h, bars, results, chart, series, anchor);
     }
 

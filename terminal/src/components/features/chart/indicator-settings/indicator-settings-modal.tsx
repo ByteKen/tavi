@@ -4,6 +4,7 @@ import { RotateCcw, X } from 'lucide-react';
 import { getSymbolSpec } from '@/constants/symbols';
 import { getMarketDataset } from '@/hooks/use-market-stream';
 import { createDefaultScriptUiPrefs } from '@/lib/market/indicator-settings-utils';
+import { buildWorkspaceLibrariesMap } from '@/lib/script/script-imports';
 import { evaluateScript } from '@/lib/script/script-runtime';
 import { cn } from '@/lib/utils';
 import { useIndicatorSettingsStore } from '@/stores/indicator-settings-state';
@@ -69,7 +70,8 @@ export function IndicatorSettingsModal() {
         const mintick = Number((1 / Math.pow(10, spec.precision)).toFixed(spec.precision));
         const bars = getMarketDataset(symbol, timeframe).bars;
         const sample = bars.length > 0 ? bars.slice(0, Math.min(bars.length, 60)) : [{ time: 1, open: 0, high: 0, low: 0, close: 0, volume: 0 }];
-        const res = evaluateScript(scr.code, sample, { symbol, timeframe, mintick, inputOverrides: scr.inputOverrides });
+        const libraries = buildWorkspaceLibrariesMap(useScriptStore.getState().scripts);
+        const res = evaluateScript(scr.code, sample, { symbol, timeframe, mintick, inputOverrides: scr.inputOverrides, libraries });
         const plotMeta = res.plots.map((p) => ({ id: p.id, title: p.title, color: p.color, linewidth: p.linewidth, visible: p.visible, lastValue: p.points[sample.length - 1]?.value ?? null }));
         setDiagnostic(scr.id, { ok: res.ok, title: res.title, shortTitle: res.shortTitle, overlay: res.overlay, isStrategy: res.isStrategy, signalCount: res.signalCount, durationMs: res.durationMs, plotCount: res.plots.length, plotMeta, inputs: res.inputs, error: res.error });
       }

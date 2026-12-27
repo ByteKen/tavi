@@ -1,13 +1,15 @@
-import { parseExpression, ParserCursor, TYPE_ANNOTATIONS } from './script-expr-parser';
+import {
+  parseEnumDecl, parseImportStmt, parseMethodDecl, parseParamList, parseTypeDecl, scanTypePrefix, skipTypeQualifiers,
+} from './script-decl-parser';
+import { parseExpression, ParserCursor } from './script-expr-parser';
 import { tokenizeScript } from './script-lexer';
-import { ScriptFailure } from './script.types';
-import type { AstExpr, AstFnParam, AstStmt, AstSwitchArm } from './script.types';
-
-const OBJECT_TYPE_NAMES = new Set(['box', 'label', 'line', 'table', 'polyline', 'chart']);
+import type { AstExpr, AstStmt, AstSwitchArm } from './script.types';
 
 export function parseScript(source: string): AstStmt[] {
   const cur = new ParserCursor(tokenizeScript(source));
-  const parseExpr = (): AstExpr => parseExpression(cur, { parseIf: parseIfStmt, parseSwitch: parseSwitchExpr });
+  const parseExpr = (): AstExpr => parseExpression(cur, {
+    parseIf: parseIfStmt, parseSwitch: parseSwitchExpr, parseFor: parseForStmt, parseWhile: parseWhileStmt,
+  });
 
   const parseBlock = (): AstStmt[] => {
     cur.skipNewlines();
@@ -24,42 +26,9 @@ export function parseScript(source: string): AstStmt[] {
     return [parseStmt()];
   };
 
-  const isTypeWord = (tk: { kind: string; value: string }): boolean =>
-    (tk.kind === 'kw' && TYPE_ANNOTATIONS.has(tk.value))
-    || (tk.kind === 'ident' && OBJECT_TYPE_NAMES.has(tk.value));
-
-  /** Returns number of tokens consumed by an optional Pine v5 type prefix (e.g. `int`, `box`, `array<box>`, `float[]`). */
-  const measureTypePrefix = (offset = 0): number => {
-    let k = offset;
-    while (cur.peek(k).kind === 'kw' && TYPE_ANNOTATIONS.has(cur.peek(k).value)) {
-      if (cur.peek(k + 1).kind === 'op' && (cur.peek(k + 1).value === '=' || cur.peek(k + 1).value === ':=')) break;
-      k += 1;
-    }
-    const tk = cur.peek(k);
-    if (tk.kind === 'ident' && tk.value === 'array' && cur.peek(k + 1).kind === 'op' && cur.peek(k + 1).value === '<') {
-      let j = k + 2;
-      while (cur.peek(j).kind !== 'eof' && !(cur.peek(j).kind === 'op' && cur.peek(j).value === '>')) j += 1;
-      if (cur.peek(j).kind === 'op' && cur.peek(j).value === '>') k = j + 1;
-    } else if (tk.kind === 'ident' && tk.value === 'array' && cur.peek(k + 1).kind === 'punct' && cur.peek(k + 1).value === '.' && isTypeWord(cur.peek(k + 2)) && cur.peek(k + 3).kind === 'ident') {
-      const bad = cur.peek(k + 2);
-      throw new ScriptFailure(`Invalid Pine v5 type 'array.${bad.value}' — use 'array<${bad.value}>' instead`, tk.line, tk.col);
-    } else if (tk.kind === 'ident' && OBJECT_TYPE_NAMES.has(tk.value) && (cur.peek(k + 1).kind === 'ident' || (cur.peek(k + 1).kind === 'punct' && cur.peek(k + 1).value === '['))) {
-      k += 1;
-    }
-    if (k > offset && cur.peek(k).kind === 'punct' && cur.peek(k).value === '[' && cur.peek(k + 1).kind === 'punct' && cur.peek(k + 1).value === ']') {
-      k += 2;
-    }
-    return k - offset;
-  };
-
-  const skipTypeQualifiers = (): void => {
-    const n = measureTypePrefix(0);
-    if (n > 0 && cur.peek(n).kind === 'ident') cur.pos += n;
-  };
-
   const looksLikeTypedDecl = (): boolean => {
-    const n = measureTypePrefix(0);
-    return n > 0 && cur.peek(n).kind === 'ident' && cur.peek(n + 1).kind === 'op' && cur.peek(n + 1).value === '=';
+    const { count } = scanTypePrefix(cur, 0);
+    return count > 0 && cur.peek(count).kind === 'ident' && cur.peek(count + 1).kind === 'op' && cur.peek(count + 1).value === '=';
   };
 
   const looksLikeTupleDecl = (): boolean => {
@@ -119,9 +88,20 @@ export function parseScript(source: string): AstStmt[] {
     return { kind: 'switch', subject, arms, loc: cur.loc(start) };
   };
 
-  const parseForStmt = (): AstStmt => {
+  const parseForStmt = (): Extract<AstStmt, { kind: 'for' | 'for-in' }> => {
     const start = cur.expect('kw', 'for');
+    if (cur.match('punct', '[')) {
+      const indexIter = cur.expectIdentOrType();
+      cur.expect('punct', ',');
+      const iter = cur.expectIdentOrType();
+      cur.expect('punct', ']', "']'");
+      cur.expect('kw', 'in', "'in'");
+      return { kind: 'for-in', iter, indexIter, iterable: parseExpr(), body: parseBlock(), loc: cur.loc(start) };
+    }
     const iter = cur.expect('ident', undefined, 'loop variable').value;
+    if (cur.match('kw', 'in')) {
+      return { kind: 'for-in', iter, indexIter: null, iterable: parseExpr(), body: parseBlock(), loc: cur.loc(start) };
+    }
     cur.expect('op', '=');
     const rangeStart = parseExpr();
     cur.expect('kw', 'to');
@@ -130,27 +110,50 @@ export function parseScript(source: string): AstStmt[] {
     return { kind: 'for', iter, start: rangeStart, end: rangeEnd, step, body: parseBlock(), loc: cur.loc(start) };
   };
 
-  const parseFnDecl = (): AstStmt => {
+  const parseWhileStmt = (): Extract<AstStmt, { kind: 'while' }> => {
+    const start = cur.expect('kw', 'while');
+    return { kind: 'while', cond: parseExpr(), body: parseBlock(), loc: cur.loc(start) };
+  };
+
+  const parseFnDecl = (exported = false): AstStmt => {
     const start = cur.advance();
-    cur.expect('punct', '(');
-    const params: AstFnParam[] = [];
-    if (!(cur.peek().kind === 'punct' && cur.peek().value === ')')) {
-      do {
-        skipTypeQualifiers();
-        const name = cur.expectIdentOrType();
-        params.push({ name, defaultValue: cur.match('op', '=') ? parseExpr() : null });
-      } while (cur.match('punct', ','));
-    }
-    cur.expect('punct', ')');
+    const params = parseParamList(cur, parseExpr);
     cur.expect('op', '=>');
     const body = cur.peek().kind === 'newline' ? parseBlock() : [{ kind: 'expr' as const, expr: parseExpr(), loc: cur.loc() }];
-    return { kind: 'fn-decl', name: start.value, params, body, loc: cur.loc(start) };
+    return { kind: 'fn-decl', name: start.value, params, body, exported, loc: cur.loc(start) };
   };
 
   const parseStmt = (): AstStmt => {
     const t = cur.peek();
     if (t.kind === 'kw' && t.value === 'if') return parseIfStmt();
     if (t.kind === 'kw' && t.value === 'for') return parseForStmt();
+    if (t.kind === 'kw' && t.value === 'while') return parseWhileStmt();
+    if (t.kind === 'ident' && t.value === 'import' && (cur.peek(1).kind === 'ident' || cur.peek(1).kind === 'string')) {
+      return parseImportStmt(cur);
+    }
+    const isExport = t.kind === 'ident' && t.value === 'export'
+      && (cur.peek(1).kind === 'ident')
+      && (cur.peek(1).value === 'type' || cur.peek(1).value === 'enum' || cur.peek(1).value === 'method' || cur.peek(2).value === '(');
+    if (isExport) cur.advance();
+    const d = cur.peek();
+    if (d.kind === 'ident' && d.value === 'type' && cur.peek(1).kind === 'ident'
+      && (cur.peek(2).kind === 'newline' || cur.peek(2).kind === 'indent' || cur.peek(2).kind === 'eof')) {
+      return parseTypeDecl(cur, parseExpr, isExport);
+    }
+    if (d.kind === 'ident' && d.value === 'enum' && cur.peek(1).kind === 'ident'
+      && (cur.peek(2).kind === 'newline' || cur.peek(2).kind === 'indent' || cur.peek(2).kind === 'eof')) {
+      return parseEnumDecl(cur, isExport);
+    }
+    if (d.kind === 'ident' && d.value === 'method'
+      && (cur.peek(1).kind === 'ident' || cur.peek(1).kind === 'kw')
+      && cur.peek(2).kind === 'punct' && cur.peek(2).value === '(') {
+      return parseMethodDecl(cur, parseExpr, parseBlock, isExport);
+    }
+    if (isExport && d.kind === 'ident' && cur.peek(1).kind === 'punct' && cur.peek(1).value === '(' && looksLikeFnDecl()) {
+      return parseFnDecl(true);
+    }
+    if (t.kind === 'kw' && t.value === 'break') { cur.advance(); return { kind: 'break', loc: cur.loc(t) }; }
+    if (t.kind === 'kw' && t.value === 'continue') { cur.advance(); return { kind: 'continue', loc: cur.loc(t) }; }
 
     if (t.kind === 'punct' && t.value === '[' && looksLikeTupleDecl()) {
       const startLoc = cur.loc(t);
@@ -165,18 +168,18 @@ export function parseScript(source: string): AstStmt[] {
     if (t.kind === 'kw' && (t.value === 'var' || t.value === 'varip')) {
       const startLoc = cur.loc(t);
       cur.advance();
-      skipTypeQualifiers();
+      skipTypeQualifiers(cur);
       const name = cur.expect('ident', undefined, 'variable name').value;
       cur.expect('op', '=', "'='");
-      return { kind: 'var-decl', name, persistent: true, value: parseExpr(), loc: startLoc };
+      return { kind: 'var-decl', stmtId: cur.allocCallId(), name, persistent: true, value: parseExpr(), loc: startLoc };
     }
 
     if (looksLikeTypedDecl()) {
       const startLoc = cur.loc(t);
-      skipTypeQualifiers();
+      skipTypeQualifiers(cur);
       const name = cur.expect('ident', undefined, 'variable name').value;
       cur.expect('op', '=', "'='");
-      return { kind: 'var-decl', name, persistent: false, value: parseExpr(), loc: startLoc };
+      return { kind: 'var-decl', stmtId: cur.allocCallId(), name, persistent: false, value: parseExpr(), loc: startLoc };
     }
 
     if (t.kind === 'ident' && cur.peek(1).kind === 'punct' && cur.peek(1).value === '(' && looksLikeFnDecl()) {
@@ -187,7 +190,7 @@ export function parseScript(source: string): AstStmt[] {
       const next = cur.peek(1);
       if (next.kind === 'op' && next.value === '=') {
         cur.pos += 2;
-        return { kind: 'var-decl', name: t.value, persistent: false, value: parseExpr(), loc: cur.loc(t) };
+        return { kind: 'var-decl', stmtId: cur.allocCallId(), name: t.value, persistent: false, value: parseExpr(), loc: cur.loc(t) };
       }
       if (next.kind === 'op' && next.value === ':=') {
         cur.pos += 2;
@@ -200,7 +203,23 @@ export function parseScript(source: string): AstStmt[] {
         return { kind: 'reassign', name: t.value, value: { kind: 'binary', op, left: { kind: 'ident', name: t.value, loc }, right: parseExpr(), loc }, loc };
       }
     }
-    return { kind: 'expr', expr: parseExpr(), loc: cur.loc(t) };
+
+    const expr = parseExpr();
+    if (expr.kind === 'member' && cur.peek().kind === 'op') {
+      const op = cur.peek().value;
+      if (op === ':=') {
+        cur.advance();
+        return { kind: 'member-reassign', target: expr.object, prop: expr.prop, value: parseExpr(), loc: expr.loc };
+      }
+      if (op === '+=' || op === '-=' || op === '*=' || op === '/=') {
+        cur.advance();
+        return {
+          kind: 'member-reassign', target: expr.object, prop: expr.prop, loc: expr.loc,
+          value: { kind: 'binary', op: op[0], left: expr, right: parseExpr(), loc: expr.loc },
+        };
+      }
+    }
+    return { kind: 'expr', expr, loc: cur.loc(t) };
   };
 
   const stmts: AstStmt[] = [];

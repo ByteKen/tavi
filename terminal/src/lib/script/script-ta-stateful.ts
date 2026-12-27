@@ -6,17 +6,34 @@ export function makeTuple(...items: ScriptRuntimeVal[]): ScriptRuntimeVal {
   return { __tuple: items };
 }
 
-export function taVwap(ctx: TaSeriesStore, key: string, src: number | null): number | null {
+export function taVwap(
+  ctx: TaSeriesStore,
+  key: string,
+  src: number | null,
+  anchor?: boolean | null,
+  stdevMult?: number | null,
+): ScriptRuntimeVal {
   const bar = ctx.bars[ctx.barIdx];
-  if (!bar || src === null) return null;
+  if (!bar || src === null) return stdevMult !== undefined && stdevMult !== null ? makeTuple(null, null, null) : null;
   const day = Math.floor(bar.time / 86_400);
-  const st = (ctx.store.get(key) as { day: number; pv: number; v: number } | undefined) ?? { day: -1, pv: 0, v: 0 };
-  if (st.day !== day) { st.day = day; st.pv = 0; st.v = 0; }
+  // Weighted Welford online mean & M2 eliminates Float64 catastrophic cancellation on high-price assets.
+  const st = (ctx.store.get(key) as { day: number; mean: number; m2: number; v: number } | undefined)
+    ?? { day: -1, mean: 0, m2: 0, v: 0 };
+  const reset = anchor !== undefined && anchor !== null ? Boolean(anchor) : st.day !== day;
+  if (reset) { st.day = day; st.mean = 0; st.m2 = 0; st.v = 0; }
   const w = bar.volume > 0 ? bar.volume : 1;
-  st.pv += src * w;
+  const prevMean = st.mean;
   st.v += w;
+  st.mean = prevMean + (w / st.v) * (src - prevMean);
+  st.m2 += w * (src - prevMean) * (src - st.mean);
   ctx.store.set(key, st);
-  return st.v > 0 ? st.pv / st.v : src;
+  const vwap = st.mean;
+  if (stdevMult !== undefined && stdevMult !== null) {
+    const variance = st.v > 0 ? Math.max(0, st.m2 / st.v) : 0;
+    const band = Math.sqrt(variance) * stdevMult;
+    return makeTuple(vwap, vwap + band, vwap - band);
+  }
+  return vwap;
 }
 
 export function taSupertrend(ctx: TaSeriesStore, key: string, factor: number, atrLen: number): ScriptRuntimeVal {

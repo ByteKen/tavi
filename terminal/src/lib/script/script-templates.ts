@@ -187,21 +187,12 @@ ma = ta.sma(close, len)
 plot(ma, "SMA", color=#ffffff, linewidth=2)
 `;
 
-export const SCRIPT_REF_GROUPS: ReadonlyArray<{ heading: string; items: string }> = [
-  { heading: 'Declaration', items: 'indicator(title, shorttitle, overlay) · study(...)' },
-  { heading: 'Inputs', items: 'input.int · input.float · input.bool · input.string · input.source · input.color' },
-  { heading: 'Outputs', items: 'plot · hline · fill · plotshape · plotchar · bgcolor · barcolor' },
-  { heading: 'Series', items: 'open · high · low · close · volume · time · hl2 · hlc3 · ohlc4 · bar_index · close[1]' },
-  { heading: 'Indicators (ta.*)', items: 'sma · ema · rma · wma · vwma · hma · rsi · macd · bb · bbw · kc · atr · tr · vwap · stoch · cci · mfi · obv · mom · roc · change · supertrend · dmi · sar · pivothigh · pivotlow · highest · lowest · stdev · linreg · crossover · crossunder · rising · falling · barssince · valuewhen' },
-  { heading: 'Math / Color / Control', items: 'math.* · color.new · color.rgb · color.from_gradient · str.tostring · nz · na · fixnan · var · := · if/else · for · fn(x) =>' },
-];
-
 export interface HighlightSpan {
   text: string;
   cls: string;
 }
 
-const TOKEN_RE = /(\/\/.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[0-9a-fA-F]{3,8}\b|\b(?:if|else|switch|for|to|by|var|varip|and|or|not|true|false|na|int|float|bool|string|series|simple|const)\b|\b(?:indicator|study|strategy|plot|hline|fill|plotshape|plotchar|bgcolor|barcolor|nz|fixnan|input|ta|math|color|str|shape|location|size|syminfo|timeframe|barstate|display)\b|\b\d+(?:\.\d+)?\b|:=|=>|==|!=|<=|>=)/;
+const TOKEN_RE = /(\/\/.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[0-9a-fA-F]{3,8}\b|\b(?:if|else|switch|for|to|by|in|while|break|continue|var|varip|type|method|enum|export|import|as|and|or|not|true|false|na|int|float|bool|string|series|simple|const)\b|\b(?:indicator|study|strategy|library|plot|hline|fill|plotshape|plotchar|plotcandle|plotbar|bgcolor|barcolor|nz|fixnan|input|ta|math|color|str|array|map|matrix|ticker|box|line|label|table|linefill|polyline|chart|request|position|font|order|text|shape|location|size|syminfo|timeframe|barstate|barmerge|display|format|time|time_close|timestamp)\b|\b\d+(?:\.\d+)?\b|:=|=>|==|!=|<=|>=|\+=|-=|\*=|\/=)/;
 
 export function highlightScriptLine(line: string): HighlightSpan[] {
   if (!line) return [{ text: '', cls: '' }];
@@ -217,8 +208,8 @@ export function highlightScriptLine(line: string): HighlightSpan[] {
     else if (tok.startsWith('"') || tok.startsWith("'")) cls = 'text-[#98c379]';
     else if (tok.startsWith('#')) cls = 'text-[#e5c07b]';
     else if (/^\d/.test(tok)) cls = 'text-[#d19a66]';
-    else if (tok === ':=' || tok === '=>' || tok === '==' || tok === '!=' || tok === '<=' || tok === '>=') cls = 'text-[#56b6c2]';
-    else if (/^(if|else|switch|for|to|by|var|varip|and|or|not|true|false|na|int|float|bool|string|series|simple|const)$/.test(tok)) cls = 'text-[#c678dd]';
+    else if (tok === ':=' || tok === '=>' || tok === '==' || tok === '!=' || tok === '<=' || tok === '>=' || tok === '+=' || tok === '-=' || tok === '*=' || tok === '/=') cls = 'text-[#56b6c2]';
+    else if (/^(if|else|switch|for|to|by|in|while|break|continue|var|varip|type|method|enum|export|import|as|and|or|not|true|false|na|int|float|bool|string|series|simple|const)$/.test(tok)) cls = 'text-[#c678dd]';
     else cls = 'text-[#61afef]';
     out.push({ text: tok, cls });
     rest = rest.slice(m.index + tok.length);
