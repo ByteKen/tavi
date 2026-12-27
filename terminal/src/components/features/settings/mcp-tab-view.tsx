@@ -4,17 +4,19 @@ import { StatusDot } from '@/components/ui/status-dot';
 import { agentClient } from '@/lib/bridge/agent-client';
 import { cn } from '@/lib/utils';
 import { useAgentStore } from '@/stores/agent-state';
+import { McpToolsDisclosure } from './mcp-tools-disclosure';
 import {
   SETTINGS_FOCUS_RING,
   SettingsSection,
   SettingsSegmentedControl,
 } from './settings-primitives';
 
-type ClientKind = 'antigravity' | 'standard';
+type ClientKind = 'antigravity' | 'standard' | 'codex';
 
 const CLIENT_TABS: { id: ClientKind; label: string; hint: string }[] = [
   { id: 'antigravity', label: 'Antigravity', hint: 'Paste into ~/.gemini/config/mcp_config.json (uses "serverUrl").' },
   { id: 'standard', label: 'Cursor / Claude', hint: 'Standard local Streamable HTTP config (plain http://, no tunnel).' },
+  { id: 'codex', label: 'Codex', hint: 'Paste into ~/.codex/config.toml, or run: codex mcp add tavi --url http://127.0.0.1:7420/mcp' },
 ];
 
 const WS_TRIGGERS = [
@@ -39,7 +41,9 @@ export function McpTabView() {
   const snippet =
     client === 'antigravity'
       ? JSON.stringify({ mcpServers: { tavi: { serverUrl: telemetry.mcpUrl } } }, null, 2)
-      : JSON.stringify({ mcpServers: { tavi: { url: telemetry.mcpUrl } } }, null, 2);
+      : client === 'codex'
+        ? `[mcp_servers.tavi]\nurl = "${telemetry.mcpUrl}"`
+        : JSON.stringify({ mcpServers: { tavi: { url: telemetry.mcpUrl } } }, null, 2);
 
   const activeMeta = CLIENT_TABS.find((t) => t.id === client) ?? CLIENT_TABS[0];
 
@@ -130,6 +134,8 @@ export function McpTabView() {
           })}
         </div>
       </div>
+
+      <McpToolsDisclosure mcpUrl={telemetry.mcpUrl} listening={telemetry.mcpListening} />
 
       <div className="mt-3 flex items-center gap-1.5 border-t border-line-muted pt-2.5 text-[10.5px] text-ink-muted">
         <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-ink" />

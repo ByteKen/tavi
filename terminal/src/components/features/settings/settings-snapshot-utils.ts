@@ -110,6 +110,7 @@ export function diffSettingsSnapshot(
     baseline.uiPrefs.motionPreset !== current.uiPrefs.motionPreset ||
     baseline.uiPrefs.zoomSpeed !== current.uiPrefs.zoomSpeed ||
     baseline.uiPrefs.alertSounds !== current.uiPrefs.alertSounds ||
+    baseline.uiPrefs.traderName !== current.uiPrefs.traderName ||
     Math.round(baseline.uiScale * 100) !== Math.round(current.uiScale * 100) ||
     baseline.autoBootMt5 !== current.autoBootMt5 ||
     baseline.closeToTray !== current.closeToTray ||

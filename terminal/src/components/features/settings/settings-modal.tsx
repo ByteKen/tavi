@@ -1,15 +1,17 @@
 import { useEffect, useRef } from 'react';
-import { Info, Keyboard, Palette, Settings, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { Database, Info, Keyboard, Palette, Settings, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { StatusDot } from '@/components/ui/status-dot';
 import { cn } from '@/lib/utils';
 import { useAgentStore } from '@/stores/agent-state';
 import { useChatStore } from '@/stores/chat-state';
+import { useDataSourceStore } from '@/stores/data-source-state';
 import { useUpdateStore } from '@/stores/update-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { AboutTabView } from './about-tab-view';
 import { AiAgentTabView } from './ai-agent-tab-view';
 import { AppearanceTabView } from './appearance-tab-view';
+import { DataSourcesTabView } from './data-sources-tab-view';
 import { SettingsConfirmDialog, SettingsUnsavedBar } from './settings-confirm-dialog';
 import { SETTINGS_FOCUS_RING } from './settings-primitives';
 import { ShortcutsTabView } from './shortcuts-tab-view';
@@ -29,7 +31,8 @@ const TABS: {
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
   { id: 'appearance', label: 'Appearance', subtitle: 'App theme (Dark, Slate, OLED, Light), candles, canvas, grid, crosshair, and timezone live.', icon: Palette },
-  { id: 'workspace', label: 'Workspace', subtitle: 'Chart navigation, interface scale, and desktop shell preferences.', icon: SlidersHorizontal },
+  { id: 'workspace', label: 'Workspace', subtitle: 'Display name, chart feel, interface scale, and desktop shell preferences.', icon: SlidersHorizontal },
+  { id: 'data-sources', label: 'Data Sources', subtitle: 'Switch between MetaTrader 5 and Market Data APIs (Binance, Twelve Data, OANDA) with OS Keychain storage.', icon: Database },
   { id: 'ai', label: 'AI & Agent', subtitle: 'Configure in-app AI chat providers (OS Keychain / local Ollama), offline voice, and external MCP clients.', icon: Sparkles },
   { id: 'shortcuts', label: 'Shortcuts', subtitle: 'Keyboard shortcuts and chart price-axis gestures.', icon: Keyboard },
   { id: 'about', label: 'About', subtitle: 'Application version, runtime info, and software updates.', icon: Info },
@@ -47,6 +50,8 @@ export function SettingsModal() {
     return !p?.requiresKey || Boolean(s.keyStatuses.find((k) => k.provider === s.config.provider)?.configured);
   });
   const hasUpdate = useUpdateStore((s) => s.outcome?.status === 'update-available');
+  const mt5Connected = useWorkspaceStore((s) => s.bridge.connected);
+  const dataConnected = useDataSourceStore((s) => s.config.activeSource === 'mt5' ? mt5Connected : s.status.connected);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -181,6 +186,7 @@ export function SettingsModal() {
                           <Icon className={cn('h-3.5 w-3.5 shrink-0', isActive ? 'text-ink' : 'text-ink-muted')} />
                           <span>{item.label}</span>
                         </span>
+                        {item.id === 'data-sources' && <StatusDot tone={dataConnected ? 'bull' : 'muted'} />}
                         {item.id === 'ai' && <StatusDot tone={aiReady || mcpListening ? 'bull' : 'muted'} />}
                         {item.id === 'about' && hasUpdate && <StatusDot tone="bull" />}
                       </button>
@@ -203,6 +209,7 @@ export function SettingsModal() {
                     onShellPrefChange={session.handleShellPrefChange}
                   />
                 )}
+                {activeTab === 'data-sources' && <DataSourcesTabView />}
                 {(activeTab === 'ai' || activeTab === 'mcp') && (
                   <AiAgentTabView
                     subTab={activeTab}
