@@ -1,5 +1,6 @@
 import { formatPrice } from '@/lib/risk/risk-utils';
 import { ALERT_CONDITION_OPTIONS } from './alert.types';
+import { useUiPrefsStore } from '@/stores/ui-prefs-state';
 import type { AlertCondition, PriceAlert } from './alert.types';
 
 export function defaultConditionForPrice(targetPrice: number, livePrice?: number | null): AlertCondition {
@@ -110,7 +111,8 @@ function armAlertAudioUnlock(): void {
 if (typeof window !== 'undefined') armAlertAudioUnlock();
 
 /** Synthesizes a clean TradingView-inspired double chime offline via a pre-unlocked Web Audio context. */
-export function playAlertChime(): void {
+export function playAlertChime(forcePreview = false): void {
+  if (!forcePreview && !useUiPrefsStore.getState().prefs.alertSounds) return;
   const ctx = getAlertAudioContext();
   if (!ctx) return;
   const schedule = () => {

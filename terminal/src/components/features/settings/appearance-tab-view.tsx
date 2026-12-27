@@ -1,12 +1,15 @@
 import { RotateCcw } from 'lucide-react';
+import { getAppTheme } from '@/constants/app-themes';
 import { cn } from '@/lib/utils';
 import {
   CHART_APPEARANCE_PRESETS,
   CHART_TIMEZONE_OPTIONS,
   useChartAppearanceStore,
 } from '@/stores/chart-appearance-state';
-import { CheckOption, ColorSwatch, SegmentedPills } from './appearance-controls';
+import { useUiPrefsStore } from '@/stores/ui-prefs-state';
+import { AppThemePicker, CheckOption, ColorSwatch, SegmentedPills } from './appearance-controls';
 import { SETTINGS_FOCUS_RING, SETTINGS_INPUT_CLASS, SettingsSection } from './settings-primitives';
+import type { AppThemeId } from '@/constants/app-themes';
 import type { ChartBgType, ChartGridMode, ChartLineStyleKind, ChartTimezoneId } from '@/stores/chart-appearance-state';
 
 export function AppearanceTabView() {
@@ -14,15 +17,28 @@ export function AppearanceTabView() {
   const update = useChartAppearanceStore((s) => s.updateAppearance);
   const applyPreset = useChartAppearanceStore((s) => s.applyPreset);
   const reset = useChartAppearanceStore((s) => s.resetAppearance);
+  const appTheme = useUiPrefsStore((s) => s.prefs.appTheme);
+  const updateUiPrefs = useUiPrefsStore((s) => s.updatePrefs);
+
+  const handleSelectTheme = (nextTheme: AppThemeId) => {
+    const def = getAppTheme(nextTheme);
+    updateUiPrefs({ appTheme: nextTheme });
+    update(def.chartPatch);
+  };
+
+  const handleResetAll = () => {
+    updateUiPrefs({ appTheme: 'soft-dark' });
+    reset();
+  };
 
   return (
     <div className="flex flex-col gap-3.5">
       <SettingsSection
-        title="Templates"
+        title="App Theme"
         trailing={
           <button
             type="button"
-            onClick={reset}
+            onClick={handleResetAll}
             className={cn(
               'inline-flex h-[26px] items-center gap-1 rounded-[4px] border border-line bg-elevated px-2.5 text-[10.5px] text-ink-secondary transition-colors hover:border-line-focus hover:text-ink cursor-pointer',
               SETTINGS_FOCUS_RING,
@@ -32,6 +48,10 @@ export function AppearanceTabView() {
           </button>
         }
       >
+        <AppThemePicker value={appTheme} onChange={handleSelectTheme} />
+      </SettingsSection>
+
+      <SettingsSection title="Chart Templates">
         <div className="flex flex-wrap gap-1.5">
           {CHART_APPEARANCE_PRESETS.map((preset) => (
             <button
@@ -155,6 +175,11 @@ export function AppearanceTabView() {
             <CheckOption checked={cfg.showWatermark} label="Symbol watermark" onChange={(showWatermark) => update({ showWatermark })} />
             <ColorSwatch value={cfg.watermarkColor} label="Watermark color" disabled={!cfg.showWatermark} onChange={(watermarkColor) => update({ watermarkColor })} />
           </div>
+
+          <div className="flex flex-wrap gap-x-5 gap-y-2 border-t border-line-muted pt-2.5">
+            <CheckOption checked={cfg.showBarCountdown} label="Bar close countdown" onChange={(showBarCountdown) => update({ showBarCountdown })} />
+            <CheckOption checked={cfg.showDrawingAxisTags} label="Drawing price-axis labels" onChange={(showDrawingAxisTags) => update({ showDrawingAxisTags })} />
+          </div>
         </div>
       </SettingsSection>
 
@@ -163,7 +188,7 @@ export function AppearanceTabView() {
           <div className="flex flex-wrap gap-x-5 gap-y-2">
             <CheckOption checked={cfg.showOhlc} label="OHLC values" onChange={(showOhlc) => update({ showOhlc })} />
             <CheckOption checked={cfg.showOhlcVolume} label="Bar volume" onChange={(showOhlcVolume) => update({ showOhlcVolume })} />
-            <CheckOption checked={cfg.showIndicatorValues} label="EMA / VWAP readout" onChange={(showIndicatorValues) => update({ showIndicatorValues })} />
+            <CheckOption checked={cfg.showIndicatorValues} label="Indicator legend" onChange={(showIndicatorValues) => update({ showIndicatorValues })} />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-muted pt-2.5">
             <label htmlFor="settings-chart-timezone" className="text-[11.5px] text-ink">

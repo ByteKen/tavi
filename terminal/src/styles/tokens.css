@@ -1,5 +1,5 @@
 :root {
-  /* Soft-Dark Workstation Surfaces (Antigravity-calibrated charcoal ladder) */
+  /* Soft-Dark Workstation Surfaces (default) */
   --bg-void: #141416;
   --bg-chart-top: #151517;
   --bg-chart-bottom: #111113;
@@ -16,7 +16,7 @@
   --border-muted: #232327;
   --border-focus: #5a5a64;
 
-  /* Restrained Off-White & Silver Accents (zero 21:1 glare) */
+  /* Restrained Off-White & Silver Accents */
   --accent-primary: #e4e4e7;
   --accent-bright: #f4f4f6;
   --accent-ice: #c4c4cc;
@@ -24,7 +24,7 @@
   --accent-tint-strong: rgba(255, 255, 255, 0.14);
   --accent-border: rgba(255, 255, 255, 0.36);
 
-  /* TradingView Reference Candlesticks & Semantic Market Colors ONLY */
+  /* TradingView Reference Candlesticks & Semantic Market Colors */
   --candle-bull: #089981;
   --candle-bull-bright: #0fb397;
   --candle-bull-tint: rgba(8, 153, 129, 0.14);
@@ -46,7 +46,7 @@
   --cta-sell-tint: rgba(242, 54, 69, 0.12);
   --cta-sell-border: #f23645;
 
-  /* Soft Neutral Typography Hierarchy (WCAG AA >= 4.5:1 on all surface layers) */
+  /* Typography Hierarchy */
   --text-primary: #e2e2e6;
   --text-secondary: #a6a6b0;
   --text-muted: #9898a2;
@@ -63,4 +63,78 @@
   --radius-lg: 8px;
   --topbar-height: 44px;
   --rail-width: 50px;
+}
+
+html[data-theme="classic-slate"] {
+  --bg-void: #0d111a;
+  --bg-chart-top: #131722;
+  --bg-chart-bottom: #131722;
+  --bg-grid: rgba(209, 212, 220, 0.045);
+  --bg-surface: #131722;
+  --bg-surface-deep: #0f131d;
+  --bg-elevated: #1e222d;
+  --bg-hover: #262b38;
+  --bg-active: #2f3545;
+  --bg-glass: rgba(19, 23, 34, 0.94);
+  --border-subtle: #2a2e39;
+  --border-muted: #20242f;
+  --border-focus: #5d6478;
+  --text-primary: #d1d4dc;
+  --text-secondary: #98a0b0;
+  --text-muted: #7e8699;
+}
+
+html[data-theme="oled-noir"] {
+  --bg-void: #050506;
+  --bg-chart-top: #09090b;
+  --bg-chart-bottom: #09090b;
+  --bg-grid: rgba(255, 255, 255, 0.032);
+  --bg-surface: #0b0b0c;
+  --bg-surface-deep: #060607;
+  --bg-elevated: #141416;
+  --bg-hover: #1c1c20;
+  --bg-active: #26262c;
+  --bg-glass: rgba(11, 11, 12, 0.94);
+  --border-subtle: #222226;
+  --border-muted: #18181c;
+  --border-focus: #52525c;
+  --text-primary: #ededf0;
+  --text-secondary: #a1a1aa;
+  --text-muted: #868692;
+}
+
+html[data-theme="light"] {
+  --bg-void: #eef0f5;
+  --bg-chart-top: #ffffff;
+  --bg-chart-bottom: #ffffff;
+  --bg-grid: rgba(19, 23, 34, 0.055);
+  --bg-surface: #ffffff;
+  --bg-surface-deep: #f4f5f8;
+  --bg-elevated: #ecedf2;
+  --bg-hover: #e2e5ec;
+  --bg-active: #d6dbe5;
+  --bg-glass: rgba(255, 255, 255, 0.94);
+  --border-subtle: #d8dde6;
+  --border-muted: #e6e9f0;
+  --border-focus: #8f9bb0;
+  --accent-primary: #18181b;
+  --accent-bright: #09090b;
+  --accent-ice: #3f4654;
+  --accent-tint: rgba(19, 23, 34, 0.06);
+  --accent-tint-strong: rgba(19, 23, 34, 0.11);
+  --accent-border: rgba(19, 23, 34, 0.25);
+  --candle-bull: #089981;
+  --candle-bull-bright: #067a67;
+  --candle-bull-tint: rgba(8, 153, 129, 0.12);
+  --candle-bull-border: rgba(8, 153, 129, 0.42);
+  --candle-bear: #f23645;
+  --candle-bear-bright: #d42030;
+  --candle-bear-tint: rgba(242, 54, 69, 0.11);
+  --candle-bear-border: rgba(242, 54, 69, 0.42);
+  --text-primary: #131722;
+  --text-secondary: #495264;
+  --text-muted: #687386;
+  --watermark-color: rgba(19, 23, 34, 0.055);
+  --status-warn: #92400e;
+  --status-warn-tint: rgba(217, 119, 6, 0.1);
 }

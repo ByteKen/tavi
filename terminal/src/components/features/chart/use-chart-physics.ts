@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { subscribeMarketDataset } from '@/hooks/use-market-stream';
 import { isSecondaryClick } from '@/lib/platform';
+import { resolveMotionPhysics, resolveZoomSpeedScale, useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { attachAutoscaleGlide } from './chart-autoscale-glide';
 import {
@@ -33,8 +34,9 @@ type ActiveXAnimation =
 const TIME_AXIS_H = 26;
 const MAX_SAMPLES = 12;
 
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+function readMotionProfile() {
+  const osReduced = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  return resolveMotionPhysics(useUiPrefsStore.getState().prefs.motionPreset, osReduced);
 }
 
 function isChartScrollEnabled(chart: IChartApi): boolean {
@@ -67,15 +69,11 @@ export function useChartPhysics({
     stopXAnimation();
     try {
       const cur = activeChart.timeScale().getVisibleLogicalRange();
-      if (!cur || prefersReducedMotion()) {
-        activeChart.timeScale().setVisibleLogicalRange(target);
-        primitiveRef.current?.requestRedraw();
-        opts?.onComplete?.();
-        return;
-      }
+      const motion = readMotionProfile();
+      if (!cur || motion.reduced) { activeChart.timeScale().setVisibleLogicalRange(target); primitiveRef.current?.requestRedraw(); opts?.onComplete?.(); return; }
       xAnimRef.current = {
         kind: 'glide', from: { from: cur.from, to: cur.to }, to: { from: target.from, to: target.to },
-        startMs: performance.now(), durationMs: opts?.durationMs ?? 260, onComplete: opts?.onComplete,
+        startMs: performance.now(), durationMs: opts?.durationMs ?? motion.glideDurationMs, onComplete: opts?.onComplete,
       };
       startLoopRef.current();
     } catch { /* disposed */ }
@@ -104,7 +102,7 @@ export function useChartPhysics({
       lastFrameRef.current = performance.now();
       rafRef.current = requestAnimationFrame(tick);
     };
-    const yGlide = attachAutoscaleGlide(series, ps, prefersReducedMotion, startLoop);
+    const yGlide = attachAutoscaleGlide(series, ps, () => readMotionProfile().autoscaleTauMs, startLoop);
 
     function tick(nowMs: number) {
       rafRef.current = null;
@@ -125,7 +123,7 @@ export function useChartPhysics({
               const curPr = ps.getVisibleRange();
               if (curPr) ps.setVisibleRange(shiftPriceRangeByDeltaY(curPr, anim.vy * dtSec, paneHeight));
             }
-            const next = stepInertiaVelocity(anim.vx, anim.vy, dtSec);
+            const next = stepInertiaVelocity(anim.vx, anim.vy, dtSec, readMotionProfile().inertiaFriction);
             if (next.stopped) xAnimRef.current = null;
             else { anim.vx = next.vx; anim.vy = next.vy; }
           } else if (anim.kind === 'ease') {
@@ -152,7 +150,7 @@ export function useChartPhysics({
 
     const onPointerDownCapture = (e: PointerEvent) => {
       stopXAnimation();
-      if (e.button !== 0 || isSecondaryClick(e) || prefersReducedMotion() || useWorkspaceStore.getState().activeTool !== 'crosshair') return;
+      if (e.button !== 0 || isSecondaryClick(e) || readMotionProfile().reduced || useWorkspaceStore.getState().activeTool !== 'crosshair') return;
       const { rect, plotWidth, paneHeight } = measurePlot();
       const x = e.clientX - rect.left; const y = e.clientY - rect.top;
       if (x < 0 || x >= plotWidth || y < 0 || y >= paneHeight) return;
@@ -179,7 +177,7 @@ export function useChartPhysics({
       if (!dragging) return;
       dragging = false;
       const captured = samples; samples = [];
-      if (!isChartScrollEnabled(chart) || prefersReducedMotion()) return;
+      if (!isChartScrollEnabled(chart) || readMotionProfile().reduced) return;
       try {
         const curLr = ts.getVisibleLogicalRange(); const curPr = ps.getVisibleRange();
         const movedX = Boolean(downLogical && curLr && Math.abs(curLr.from - downLogical.from) > 0.02);
@@ -207,13 +205,15 @@ export function useChartPhysics({
         const prev = xAnimRef.current?.kind === 'ease' ? xAnimRef.current : null;
         const base = prev ? prev.target : ts.getVisibleLogicalRange();
         if (!base) return;
+        const motion = readMotionProfile();
+        const zoomScale = resolveZoomSpeedScale(useUiPrefsStore.getState().prefs.zoomSpeed);
         const target = gesture.kind === 'pan'
           ? shiftLogicalRangeByPx(base, gesture.deltaPx, plotWidth)
-          : computeZoomTargetRange(base, x / plotWidth, gesture.deltaPx);
-        if (gesture.direct || prefersReducedMotion()) {
+          : computeZoomTargetRange(base, x / plotWidth, gesture.deltaPx * zoomScale);
+        if (gesture.direct || motion.reduced) {
           stopXAnimation(); ts.setVisibleLogicalRange(target); primitive?.requestRedraw();
         } else {
-          xAnimRef.current = { kind: 'ease', current: prev ? prev.current : { from: base.from, to: base.to }, target, tauMs: gesture.tauMs };
+          xAnimRef.current = { kind: 'ease', current: prev ? prev.current : { from: base.from, to: base.to }, target, tauMs: Math.max(12, gesture.tauMs * motion.zoomTauScale) };
           startLoop();
         }
       } catch { /* disposed */ }

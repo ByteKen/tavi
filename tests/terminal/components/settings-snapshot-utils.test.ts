@@ -4,12 +4,14 @@ import {
   formatChangedSections,
 } from '@/components/features/settings/settings-snapshot-utils';
 import { DEFAULT_CHART_APPEARANCE } from '@/stores/chart-appearance-state';
+import { DEFAULT_UI_PREFS } from '@/stores/ui-prefs-state';
 import type { SettingsSnapshot } from '@/components/features/settings/settings-snapshot-utils';
 
 function makeSnapshot(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapshot {
   return {
     appearance: { ...DEFAULT_CHART_APPEARANCE },
     chartPanMode: 'fixed',
+    uiPrefs: { ...DEFAULT_UI_PREFS },
     uiScale: 1.0,
     autoBootMt5: false,
     closeToTray: true,
@@ -55,6 +57,12 @@ describe('settings-snapshot-utils', () => {
       appearance: { ...DEFAULT_CHART_APPEARANCE, gridMode: DEFAULT_CHART_APPEARANCE.gridMode },
     });
     expect(diffSettingsSnapshot(base, reverted)).toEqual([]);
+
+    const motionEdited = makeSnapshot({ uiPrefs: { ...DEFAULT_UI_PREFS, motionPreset: 'reduced' } });
+    expect(diffSettingsSnapshot(base, motionEdited)).toEqual(['Workspace']);
+
+    const themeEdited = makeSnapshot({ uiPrefs: { ...DEFAULT_UI_PREFS, appTheme: 'light' } });
+    expect(diffSettingsSnapshot(base, themeEdited)).toEqual(['Appearance']);
   });
 
   it('ignores unresolved async autostart baseline (null) and formats section names cleanly', () => {

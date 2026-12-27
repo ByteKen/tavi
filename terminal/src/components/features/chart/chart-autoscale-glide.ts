@@ -1,4 +1,4 @@
-import { AUTOSCALE_EASE_TAU_MS, easeAutoscaleBounds } from './chart-physics-utils';
+import { easeAutoscaleBounds } from './chart-physics-utils';
 import type { AutoscaleInfo, IPriceScaleApi, ISeriesApi } from 'lightweight-charts';
 import type { PriceBounds } from './chart-physics-utils';
 
@@ -15,7 +15,7 @@ export interface AutoscaleGlideController {
 export function attachAutoscaleGlide(
   series: ISeriesApi<'Candlestick'>,
   priceScale: IPriceScaleApi,
-  prefersReducedMotion: () => boolean,
+  getAutoscaleTauMs: () => number,
   onNeedsFrame: () => void,
 ): AutoscaleGlideController {
   let current: PriceBounds | null = null;
@@ -27,7 +27,7 @@ export function attachAutoscaleGlide(
       const res = original();
       if (!res?.priceRange) return res;
       const next: PriceBounds = { minValue: res.priceRange.minValue, maxValue: res.priceRange.maxValue };
-      if (prefersReducedMotion() || priceScale.options().autoScale === false || !current) {
+      if (getAutoscaleTauMs() <= 0 || priceScale.options().autoScale === false || !current) {
         current = next;
         target = next;
         gliding = false;
@@ -61,7 +61,9 @@ export function attachAutoscaleGlide(
         current = null;
         return false;
       }
-      const stepped = easeAutoscaleBounds(current, target, dtMs, AUTOSCALE_EASE_TAU_MS);
+      const tau = getAutoscaleTauMs();
+      if (tau <= 0) { current = { ...target }; gliding = false; return true; }
+      const stepped = easeAutoscaleBounds(current, target, dtMs, tau);
       current = stepped.bounds;
       gliding = !stepped.settled;
       if (!xMoved) series.applyOptions({});

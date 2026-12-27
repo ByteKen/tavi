@@ -12,7 +12,7 @@ export function TaviMark({ className }: TaviMarkProps) {
       alt=""
       aria-hidden="true"
       draggable={false}
-      className={cn('h-4 w-4 shrink-0 object-contain select-none', className)}
+      className={cn('tavi-brand-mark h-4 w-4 shrink-0 object-contain select-none', className)}
     />
   );
 }

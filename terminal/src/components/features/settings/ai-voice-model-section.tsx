@@ -70,7 +70,7 @@ export function AiVoiceModelSection() {
     >
       <div className="space-y-2.5">
         <p className="text-[10.5px] leading-relaxed text-ink-muted">
-          Fast 100% offline English speech-to-text built for live dictation (no 30s padding lag). Audio never leaves your machine — zero cloud voice calls.
+          Fast 100% offline English speech-to-text built for live dictation (no 30s padding lag). Audio never leaves your machine, with zero cloud voice calls.
         </p>
 
         <div className="flex flex-wrap items-center gap-2">

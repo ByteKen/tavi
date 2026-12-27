@@ -28,7 +28,7 @@ const TABS: {
   subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'appearance', label: 'Appearance', subtitle: 'Customize candles, canvas background, grid, crosshair, status line, and timezone live.', icon: Palette },
+  { id: 'appearance', label: 'Appearance', subtitle: 'App theme (Dark, Slate, OLED, Light), candles, canvas, grid, crosshair, and timezone live.', icon: Palette },
   { id: 'workspace', label: 'Workspace', subtitle: 'Chart navigation, interface scale, and desktop shell preferences.', icon: SlidersHorizontal },
   { id: 'ai', label: 'AI & Agent', subtitle: 'Configure in-app AI chat providers (OS Keychain / local Ollama), offline voice, and external MCP clients.', icon: Sparkles },
   { id: 'shortcuts', label: 'Shortcuts', subtitle: 'Keyboard shortcuts and chart price-axis gestures.', icon: Keyboard },
@@ -199,7 +199,6 @@ export function SettingsModal() {
                 {activeTab === 'appearance' && <AppearanceTabView />}
                 {activeTab === 'workspace' && (
                   <WorkspaceTabView
-                    onClose={requestClose}
                     shellRevision={session.shellRevision}
                     onShellPrefChange={session.handleShellPrefChange}
                   />

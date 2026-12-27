@@ -10,11 +10,13 @@ import { applyUiScale, loadUiScale } from '@/lib/persistence/ui-scale-storage';
 import { useAgentStore } from '@/stores/agent-state';
 import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
 import { useChatStore } from '@/stores/chat-state';
+import { useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import type { AgentStreamConfig } from '@/lib/bridge/agent-client';
 import type { AiChatConfig, AiProviderId } from '@/lib/chat/chat.types';
 import type { ChartPanMode } from '@/lib/market/market.types';
 import type { ChartAppearanceConfig } from '@/stores/chart-appearance-state';
+import type { UiPrefsConfig } from '@/stores/ui-prefs-state';
 
 export type SettingsChangeSection = 'Appearance' | 'Workspace' | 'AI & Agent';
 
@@ -36,6 +38,7 @@ export interface EditableMcpTriggers {
 export interface SettingsSnapshot {
   appearance: ChartAppearanceConfig;
   chartPanMode: ChartPanMode;
+  uiPrefs: UiPrefsConfig;
   uiScale: number;
   autoBootMt5: boolean;
   closeToTray: boolean;
@@ -67,6 +70,7 @@ export function captureSettingsSnapshot(autostart: boolean | null): SettingsSnap
   return {
     appearance: { ...useChartAppearanceStore.getState().appearance },
     chartPanMode: useWorkspaceStore.getState().chartPanMode,
+    uiPrefs: { ...useUiPrefsStore.getState().prefs },
     uiScale: loadUiScale(),
     autoBootMt5: loadAutoBootMt5(),
     closeToTray: loadCloseToTray(),
@@ -90,7 +94,10 @@ export function diffSettingsSnapshot(
 ): SettingsChangeSection[] {
   const changed: SettingsChangeSection[] = [];
 
-  if (!shallowEqualRecord(baseline.appearance, current.appearance)) {
+  if (
+    !shallowEqualRecord(baseline.appearance, current.appearance) ||
+    baseline.uiPrefs.appTheme !== current.uiPrefs.appTheme
+  ) {
     changed.push('Appearance');
   }
 
@@ -100,6 +107,9 @@ export function diffSettingsSnapshot(
     baseline.autostart !== current.autostart;
   const workspaceChanged =
     baseline.chartPanMode !== current.chartPanMode ||
+    baseline.uiPrefs.motionPreset !== current.uiPrefs.motionPreset ||
+    baseline.uiPrefs.zoomSpeed !== current.uiPrefs.zoomSpeed ||
+    baseline.uiPrefs.alertSounds !== current.uiPrefs.alertSounds ||
     Math.round(baseline.uiScale * 100) !== Math.round(current.uiScale * 100) ||
     baseline.autoBootMt5 !== current.autoBootMt5 ||
     baseline.closeToTray !== current.closeToTray ||
@@ -137,6 +147,10 @@ export async function restoreSettingsSnapshot(
 
   if (baseline.chartPanMode !== current.chartPanMode) {
     useWorkspaceStore.getState().setChartPanMode(baseline.chartPanMode);
+  }
+
+  if (!shallowEqualRecord(baseline.uiPrefs, current.uiPrefs)) {
+    useUiPrefsStore.getState().updatePrefs(baseline.uiPrefs);
   }
 
   if (Math.round(baseline.uiScale * 100) !== Math.round(current.uiScale * 100)) {

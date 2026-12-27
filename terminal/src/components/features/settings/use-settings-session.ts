@@ -5,6 +5,7 @@ import { loadUiScale, subscribeUiScale } from '@/lib/persistence/ui-scale-storag
 import { useAgentStore } from '@/stores/agent-state';
 import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
 import { useChatStore } from '@/stores/chat-state';
+import { useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import {
   captureSettingsSnapshot,
@@ -19,6 +20,7 @@ import type { SettingsSnapshot } from './settings-snapshot-utils';
 export function useSettingsSession(open: boolean, closeSettingsModal: () => void) {
   const appearance = useChartAppearanceStore((s) => s.appearance);
   const chartPanMode = useWorkspaceStore((s) => s.chartPanMode);
+  const uiPrefs = useUiPrefsStore((s) => s.prefs);
   const chatConfig = useChatStore((s) => s.config);
   const chatHydrated = useChatStore((s) => s.hydrated);
   const mcpConfig = useAgentStore((s) => s.telemetry.config);
@@ -94,13 +96,14 @@ export function useSettingsSession(open: boolean, closeSettingsModal: () => void
   const currentSnapshot = useMemo<SettingsSnapshot>(() => ({
     appearance,
     chartPanMode,
+    uiPrefs,
     uiScale,
     autoBootMt5,
     closeToTray,
     autostart,
     chatConfig: pickEditableChatConfig(chatConfig),
     mcpTriggers: pickEditableMcpTriggers(mcpConfig),
-  }), [appearance, chartPanMode, uiScale, autoBootMt5, closeToTray, autostart, chatConfig, mcpConfig]);
+  }), [appearance, chartPanMode, uiPrefs, uiScale, autoBootMt5, closeToTray, autostart, chatConfig, mcpConfig]);
 
   const changedSections = useMemo(
     () => (baseline ? diffSettingsSnapshot(baseline, currentSnapshot) : []),

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { Monitor } from 'lucide-react';
+import { Monitor, RotateCcw } from 'lucide-react';
 import { extractErrorMessage, isTauriRuntime, mt5Client } from '@/lib/bridge/mt5-client';
 import {
   loadAutoBootMt5,
@@ -12,23 +12,25 @@ import {
   formatUiScalePct,
   loadUiScale,
   subscribeUiScale,
-  UI_SCALE_PRESETS,
+  UI_SCALE_DEFAULT,
+  UI_SCALE_MAX,
+  UI_SCALE_MIN,
+  UI_SCALE_STEP,
 } from '@/lib/persistence/ui-scale-storage';
 import { detectDesktopOs } from '@/lib/platform';
 import { cn } from '@/lib/utils';
-import { useAppPermissionsStore } from '@/stores/app-permissions-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
-import {
-  SETTINGS_FOCUS_RING,
-  SettingsSection,
-  SettingsSegmentedControl,
-} from './settings-primitives';
+import { SETTINGS_FOCUS_RING, SettingsSection } from './settings-primitives';
 
 interface DesktopShellSettingsSectionProps {
   onFlash: (msg: string) => void;
   revision?: number;
   onPrefChange?: (nextAutostart?: boolean) => void;
 }
+
+const MIN_SCALE_PCT = Math.round(UI_SCALE_MIN * 100);
+const MAX_SCALE_PCT = Math.round(UI_SCALE_MAX * 100);
+const STEP_SCALE_PCT = Math.round(UI_SCALE_STEP * 100);
 
 export function DesktopShellSettingsSection({
   onFlash,
@@ -39,19 +41,32 @@ export function DesktopShellSettingsSection({
   const [autoBootMt5, setAutoBootMt5] = useState(() => loadAutoBootMt5());
   const [closeToTray, setCloseToTray] = useState(() => loadCloseToTray());
   const [uiScale, setUiScale] = useState(() => loadUiScale());
-  const fileExportAllowed = useAppPermissionsStore((s) => s.grants.file_export === 'allow');
-  const micAllowed = useAppPermissionsStore((s) => s.grants.microphone === 'allow');
-  const setAppPermission = useAppPermissionsStore((s) => s.setPermission);
+  const [draftScalePct, setDraftScalePct] = useState(() => Math.round(loadUiScale() * 100));
+  const scaleId = useId();
 
   useEffect(() => {
+    const loaded = loadUiScale();
     setAutoBootMt5(loadAutoBootMt5());
     setCloseToTray(loadCloseToTray());
-    setUiScale(loadUiScale());
+    setUiScale(loaded);
+    setDraftScalePct(Math.round(loaded * 100));
     if (mt5Client.isNative()) {
       void mt5Client.getAutostart().then(setAutostart).catch(() => {});
     }
-    return subscribeUiScale((next) => setUiScale(next));
+    return subscribeUiScale((next) => {
+      setUiScale(next);
+      setDraftScalePct(Math.round(next * 100));
+    });
   }, [revision]);
+
+  const commitScalePct = (pct: number) => {
+    const target = pct / 100;
+    if (Math.round(uiScale * 100) === pct) return;
+    const applied = applyUiScale(target, 'user');
+    setUiScale(applied);
+    setDraftScalePct(Math.round(applied * 100));
+    onFlash(`Interface scale set to ${formatUiScalePct(applied)}`);
+  };
 
   const handleAutostart = async () => {
     const next = !autostart;
@@ -76,44 +91,64 @@ export function DesktopShellSettingsSection({
         ? 'Opens Tavi with the boot splash on sign-in via XDG autostart entry (release builds)'
         : 'Opens Tavi with the boot splash on sign-in via HKCU Run registry (release builds)';
 
-  const handleScale = (preset: number) => {
-    const applied = applyUiScale(preset, 'user');
-    setUiScale(applied);
-    onFlash(`Interface scale set to ${formatUiScalePct(applied)}`);
-  };
-
-  const currentScaleKey = String(Math.round(uiScale * 100));
-  const scaleOptions = UI_SCALE_PRESETS.map((preset) => ({
-    id: String(Math.round(preset * 100)),
-    label: formatUiScalePct(preset),
-  }));
-  const isCustomScale = !scaleOptions.some((o) => o.id === currentScaleKey);
+  const sliderProgress = ((draftScalePct - MIN_SCALE_PCT) / (MAX_SCALE_PCT - MIN_SCALE_PCT)) * 100;
+  const isDefaultScale = draftScalePct === Math.round(UI_SCALE_DEFAULT * 100);
 
   return (
     <SettingsSection title="Desktop Shell" icon={<Monitor className="h-3.5 w-3.5 text-ink" />} padded={false}>
       <div className="divide-y divide-line-muted">
         <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
           <div className="min-w-0 flex-1">
-            <div className="text-[11.5px] font-medium text-ink">Interface Scale</div>
+            <label htmlFor={scaleId} className="block text-[11.5px] font-medium text-ink">
+              Interface Scale
+            </label>
             <div className="mt-0.5 text-[10.5px] leading-snug text-ink-muted">
               Shortcut: <span className="font-num text-ink-secondary">Ctrl + / - / 0</span>
               {!isTauriRuntime() ? ' (browser zoom active outside desktop app)' : ''}
             </div>
           </div>
-          <SettingsSegmentedControl
-            ariaLabel="Interface scale"
-            mono
-            value={currentScaleKey}
-            options={scaleOptions}
-            onChange={(key) => handleScale(Number(key) / 100)}
-            trailing={
-              isCustomScale ? (
-                <span className="inline-flex min-h-[24px] items-center rounded-[3px] bg-white/15 px-2 py-0.5 font-medium text-ink">
-                  {formatUiScalePct(uiScale)}
-                </span>
-              ) : null
-            }
-          />
+          <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <span className="font-num text-[9.5px] text-ink-muted">{MIN_SCALE_PCT}%</span>
+              <input
+                id={scaleId}
+                type="range"
+                min={MIN_SCALE_PCT}
+                max={MAX_SCALE_PCT}
+                step={STEP_SCALE_PCT}
+                value={draftScalePct}
+                aria-label="Interface scale percentage"
+                onChange={(e) => setDraftScalePct(Number(e.target.value))}
+                onPointerUp={() => commitScalePct(draftScalePct)}
+                onKeyUp={() => commitScalePct(draftScalePct)}
+                onBlur={() => commitScalePct(draftScalePct)}
+                style={{
+                  background: `linear-gradient(to right, var(--accent-primary) 0%, var(--accent-primary) ${sliderProgress}%, var(--border-subtle) ${sliderProgress}%, var(--border-subtle) 100%)`,
+                }}
+                className={cn(
+                  'h-1.5 w-[132px] appearance-none rounded-full cursor-pointer [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-line-focus [&::-webkit-slider-thumb]:bg-accent-bright [&::-webkit-slider-thumb]:shadow-sm',
+                  SETTINGS_FOCUS_RING,
+                )}
+              />
+              <span className="font-num text-[9.5px] text-ink-muted">{MAX_SCALE_PCT}%</span>
+            </div>
+            <span className="min-w-[40px] rounded-[4px] border border-line bg-surface-deep px-1.5 py-0.5 text-center font-num text-[10.5px] font-semibold text-ink">
+              {draftScalePct}%
+            </span>
+            {!isDefaultScale && (
+              <button
+                type="button"
+                title="Reset scale to 100%"
+                onClick={() => commitScalePct(100)}
+                className={cn(
+                  'inline-flex h-[24px] w-[24px] items-center justify-center rounded-[4px] border border-line bg-elevated text-ink-secondary transition-colors hover:border-line-focus hover:text-ink cursor-pointer',
+                  SETTINGS_FOCUS_RING,
+                )}
+              >
+                <RotateCcw className="h-3 w-3" />
+              </button>
+            )}
+          </div>
         </div>
 
         <ShellToggleRow
@@ -146,26 +181,6 @@ export function DesktopShellSettingsSection({
           detail={autostartDetail}
           checked={autostart}
           onChange={() => void handleAutostart()}
-        />
-        <ShellToggleRow
-          label="Allow File Saving & Export Without Prompt"
-          detail="Skip the permission prompt when saving PNG cards, chart snapshots, setups, CSV, or Pine files"
-          checked={fileExportAllowed}
-          onChange={() => {
-            const next = !fileExportAllowed;
-            setAppPermission('file_export', next ? 'allow' : 'ask');
-            onFlash(next ? 'File saving allowed without prompt' : 'File saving will ask for permission');
-          }}
-        />
-        <ShellToggleRow
-          label="Allow AI Chat Microphone Without Prompt"
-          detail="Skip the permission prompt when recording offline voice dictation in AI Chat"
-          checked={micAllowed}
-          onChange={() => {
-            const next = !micAllowed;
-            setAppPermission('microphone', next ? 'allow' : 'ask');
-            onFlash(next ? 'Chat microphone allowed without prompt' : 'Chat microphone will ask for permission');
-          }}
         />
       </div>
     </SettingsSection>

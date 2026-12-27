@@ -31,7 +31,9 @@ import {
   UI_SCALE_DEFAULT,
 } from '@/lib/persistence/ui-scale-storage';
 import { workspaceStorage } from '@/lib/persistence/workspace-storage';
+import { applyAppThemeDom } from '@/constants/app-themes';
 import { useDrawingStore } from '@/stores/drawing-state';
+import { applyMotionPresetDom, useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { useUpdateStore } from '@/stores/update-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import type { EditableContextMenuState, EditableElement } from '@/components/shared/editable-context-menu';
@@ -43,8 +45,13 @@ const NON_TEXT_INPUT_TYPES = new Set([
 export function RootLayout() {
   const symbol = useWorkspaceStore((s) => s.symbol);
   const timeframe = useWorkspaceStore((s) => s.timeframe);
+  const appTheme = useUiPrefsStore((s) => s.prefs.appTheme);
+  const motionPreset = useUiPrefsStore((s) => s.prefs.motionPreset);
   const [scaleToast, setScaleToast] = useState<string | null>(null);
   const [editableMenu, setEditableMenu] = useState<EditableContextMenuState | null>(null);
+
+  useEffect(() => { applyAppThemeDom(appTheme); }, [appTheme]);
+  useEffect(() => { applyMotionPresetDom(motionPreset); }, [motionPreset]);
 
   useMarketStream(symbol, timeframe);
   useAgentBridge(symbol, timeframe);
@@ -105,7 +112,6 @@ export function RootLayout() {
       const prefs = {
         symbol: s.symbol, timeframe: s.timeframe, chartPanMode: s.chartPanMode,
         showEma: s.showEma, showVwap: s.showVwap, showVolume: s.showVolume,
-        ghostSetupVisible: s.ghostSetupVisible,
         magnetSnap: s.magnetSnap, drawingsLocked: s.drawingsLocked, drawingsVisible: s.drawingsVisible,
         rightDockTab: s.rightDockTab, rightDockOpen: s.rightDockOpen, rightDockWidth: s.rightDockWidth,
         blotterTab: s.blotterTab, blotterOpen: s.blotterOpen, blotterHeight: s.blotterHeight,
@@ -126,8 +132,15 @@ export function RootLayout() {
     };
   }, []);
 
+  const motionTransition =
+    motionPreset === 'reduced'
+      ? { duration: 0 }
+      : motionPreset === 'relaxed'
+        ? { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const }
+        : { duration: 0.11, ease: [0.16, 1, 0.3, 1] as const };
+
   return (
-    <MotionConfig reducedMotion="user">
+    <MotionConfig reducedMotion={motionPreset === 'reduced' ? 'always' : 'user'} transition={motionTransition}>
       <div className="h-screen w-screen overflow-hidden bg-surface text-ink">
         <TerminalScreen />
 

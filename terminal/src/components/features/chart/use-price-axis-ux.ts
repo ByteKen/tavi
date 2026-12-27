@@ -9,6 +9,7 @@ import {
 } from '@/lib/market/market-series-utils';
 import { tickBus } from '@/lib/market/tick-bus';
 import { clearSavedPriceRange, saveChartViewport } from '@/lib/persistence/chart-state-storage';
+import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { captureChartViewport } from './chart-viewport-utils';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
@@ -66,15 +67,18 @@ export function usePriceAxisUx({
         return;
       }
 
-      const countdownText = resolveBarCountdownText({
-        lastBarTimeSec: lastBar.time,
-        stepSec,
-        utcNowMs: Date.now(),
-        brokerOffsetSec: getBrokerOffsetSec(),
-        connected: useWorkspaceStore.getState().bridge.connected,
-        lastTickBrokerMs: tickBus.getLastBrokerTickMs(symbol),
-        lastLiveTickLocalMs: tickBus.getLastLiveAt(symbol),
-      });
+      const showCountdown = useChartAppearanceStore.getState().appearance.showBarCountdown;
+      const countdownText = showCountdown
+        ? resolveBarCountdownText({
+            lastBarTimeSec: lastBar.time,
+            stepSec,
+            utcNowMs: Date.now(),
+            brokerOffsetSec: getBrokerOffsetSec(),
+            connected: useWorkspaceStore.getState().bridge.connected,
+            lastTickBrokerMs: tickBus.getLastBrokerTickMs(symbol),
+            lastLiveTickLocalMs: tickBus.getLastLiveAt(symbol),
+          })
+        : '';
 
       const bull = lastBar.close >= lastBar.open;
       primitive.updatePriceBadge({
@@ -104,6 +108,9 @@ export function usePriceAxisUx({
     });
 
     const unsubOffset = subscribeBrokerOffset(syncPriceBadge);
+    const unsubApp = useChartAppearanceStore.subscribe((s, p) => {
+      if (s.appearance.showBarCountdown !== p.appearance.showBarCountdown) syncPriceBadge();
+    });
 
     const timer = window.setInterval(syncPriceBadge, 250);
 
@@ -160,6 +167,7 @@ export function usePriceAxisUx({
       unsubTick();
       unsubDs();
       unsubOffset();
+      unsubApp();
       window.clearInterval(timer);
       el.removeEventListener('wheel', onWheelCapture, { capture: true });
       el.removeEventListener('dblclick', onDblClick);

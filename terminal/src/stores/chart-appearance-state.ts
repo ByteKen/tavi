@@ -35,6 +35,8 @@ export interface ChartAppearanceConfig {
   crosshairStyle: ChartLineStyleKind;
   scaleTextColor: string;
   scaleFontSize: 11 | 12 | 13;
+  showBarCountdown: boolean;
+  showDrawingAxisTags: boolean;
   showWatermark: boolean;
   watermarkColor: string;
 
@@ -74,6 +76,8 @@ export const DEFAULT_CHART_APPEARANCE: ChartAppearanceConfig = {
   crosshairStyle: 'dashed',
   scaleTextColor: '#9898a2',
   scaleFontSize: 12,
+  showBarCountdown: true,
+  showDrawingAxisTags: true,
   showWatermark: true,
   watermarkColor: '#252529',
 

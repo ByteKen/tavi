@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./tokens.css";
+@import "./light-theme.css";
 
 @theme inline {
   --color-void: var(--bg-void);
@@ -235,14 +236,11 @@ body,
   .chat-shimmer-text { animation: none; background: none; color: var(--text-primary); -webkit-text-fill-color: var(--text-primary); }
   .chat-reveal-block { animation: none; }
 }
+html[data-motion="reduced"] :is(.chat-status-orb, .chat-caret-blink, .ai-plan-beam, .animate-heartbeat, .chat-progress-indeterminate, .chat-skeleton-bar, .apple-ring-border, .chat-reveal-block) { animation: none !important; }
+html[data-motion="reduced"] .chat-shimmer-text { animation: none !important; background: none; color: var(--text-primary); -webkit-text-fill-color: var(--text-primary); }
+html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-motion="reduced"] *::after { transition-duration: 0.01ms !important; }
+html[data-motion="snappy"] .chat-reveal-block { animation-duration: 145ms; }
 
-/* Remove default number input spinners */
 input[type="number"]::-webkit-inner-spin-button,
-input[type="number"]::-webkit-outer-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-input[type="number"] {
-  -moz-appearance: textfield;
-}
+input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { -moz-appearance: textfield; }
