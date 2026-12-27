@@ -1,3 +1,4 @@
+import { ColorPickerSwatch } from '@/components/shared/color-picker-swatch';
 import { ALL_TIMEFRAME_VISIBILITY } from '@/lib/market/indicator-settings-utils';
 import { normalizeHexInput } from '@/lib/script/script-colors';
 import { FieldRow } from './indicator-inputs-tab';
@@ -55,14 +56,14 @@ export function VolumeStyleTab({ cfg, onChange }: { cfg: VolumeIndicatorConfig; 
     <div className="space-y-3.5">
       <FieldRow label="Growing bar">
         <div className="flex items-center gap-2">
-          <input type="color" value={normalizeHexInput(cfg.upColor)} onChange={(e) => onChange({ upColor: e.target.value })} className="h-[26px] w-[36px] cursor-pointer rounded-[4px] border border-line bg-transparent p-0.5" />
-          <span className="font-num text-[10.5px] text-ink-muted">{cfg.upColor}</span>
+          <ColorPickerSwatch value={normalizeHexInput(cfg.upColor)} label="Growing bar color" size="sm" onChange={(upColor) => onChange({ upColor })} />
+          <span className="font-num text-[10.5px] uppercase text-ink-muted">{cfg.upColor}</span>
         </div>
       </FieldRow>
       <FieldRow label="Falling bar">
         <div className="flex items-center gap-2">
-          <input type="color" value={normalizeHexInput(cfg.downColor)} onChange={(e) => onChange({ downColor: e.target.value })} className="h-[26px] w-[36px] cursor-pointer rounded-[4px] border border-line bg-transparent p-0.5" />
-          <span className="font-num text-[10.5px] text-ink-muted">{cfg.downColor}</span>
+          <ColorPickerSwatch value={normalizeHexInput(cfg.downColor)} label="Falling bar color" size="sm" onChange={(downColor) => onChange({ downColor })} />
+          <span className="font-num text-[10.5px] uppercase text-ink-muted">{cfg.downColor}</span>
         </div>
       </FieldRow>
       <StatusFlagsSection
@@ -146,7 +147,7 @@ function PlotStyleRow({ label, checked, color, lineWidth, lineStyle, onToggle, o
         <span className="truncate" title={label}>{label}</span>
       </label>
       <div className="flex shrink-0 items-center gap-1.5">
-        <input type="color" value={normalizeHexInput(color)} onChange={(e) => onColor(e.target.value)} className="h-[24px] w-[28px] cursor-pointer rounded-[4px] border border-line bg-transparent p-0.5" />
+        <ColorPickerSwatch value={normalizeHexInput(color)} label={`${label} color`} size="sm" onChange={onColor} />
         <select value={lineWidth} onChange={(e) => onWidth(Number(e.target.value) as 1 | 2 | 3 | 4)} aria-label="Line width" className="h-[24px] rounded-[4px] border border-line bg-surface-deep px-1 font-num text-[10.5px] text-ink outline-none">
           {[1, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}
         </select>

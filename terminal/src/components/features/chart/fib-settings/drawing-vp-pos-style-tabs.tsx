@@ -1,3 +1,4 @@
+import { ColorPickerSwatch } from '@/components/shared/color-picker-swatch';
 import { NumberInput } from '@/components/ui/number-input';
 import { getSymbolSpec } from '@/constants/symbols';
 import {
@@ -140,10 +141,10 @@ export function PositionStyleEditor({ drawing, onPatch }: { drawing: DrawingItem
 function MiniColor({ label, value, onChange }: { label: string; value: string; onChange: (hex: string) => void }) {
   const hex = normalizeHexInput(value);
   return (
-    <label className="flex items-center justify-between gap-2 rounded-[5px] border border-line bg-elevated px-2 py-1.5 cursor-pointer">
+    <div className="flex items-center justify-between gap-2 rounded-[5px] border border-line bg-elevated px-2 py-1.5">
       <span className="truncate text-[11px] text-ink-secondary">{label}</span>
-      <input type="color" value={hex} onChange={(e) => onChange(e.target.value)} className="h-[20px] w-[24px] shrink-0 cursor-pointer rounded-[3px] border border-line bg-transparent p-0" />
-    </label>
+      <ColorPickerSwatch value={hex} label={label} size="xs" onChange={onChange} />
+    </div>
   );
 }
 

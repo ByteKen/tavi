@@ -1,4 +1,5 @@
 import { MAX_EMOJI_SIZE, MIN_EMOJI_SIZE } from '@/constants/drawing-emojis';
+import { ColorPickerSwatch } from '@/components/shared/color-picker-swatch';
 import { EXTENDED_COLOR_SWATCHES } from '@/lib/drawings/drawing-style-utils';
 import { resolveDrawingLabelStyle } from '@/lib/drawings/drawing-label-render-utils';
 import { resolveEmojiOpacity, resolveEmojiRotationDeg, resolveEmojiSizePx } from '@/lib/drawings/emoji-geometry-utils';
@@ -195,7 +196,7 @@ function ColorRow({ label, value, onChange }: { label: string; value: string; on
             style={{ backgroundColor: sw }}
           />
         ))}
-        <input type="color" value={hex} onChange={(e) => onChange(e.target.value)} className="h-[22px] w-[28px] cursor-pointer rounded-[4px] border border-line bg-transparent p-0.5" />
+        <ColorPickerSwatch value={hex} label={label} size="sm" initialTab="custom" onChange={onChange} />
       </div>
     </Row>
   );

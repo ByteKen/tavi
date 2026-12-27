@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Pipette } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { resolveDrawingLabelStyle } from '@/lib/drawings/drawing-label-render-utils';
+import { ColorPickerSwatch } from '@/components/shared/color-picker-swatch';
 import { EXTENDED_COLOR_SWATCHES } from '@/lib/drawings/drawing-style-utils';
 import { normalizeHexInput } from '@/lib/script/script-colors';
 import { cn } from '@/lib/utils';
@@ -33,6 +34,7 @@ export function DrawingStylePopover({ drawing, showOpacity = false, colorOnly = 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest('[data-color-popover="true"]')) return;
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -110,19 +112,15 @@ export function DrawingStylePopover({ drawing, showOpacity = false, colorOnly = 
                     style={{ backgroundColor: hex }}
                   />
                 ))}
-                <label
-                  title="Custom color"
-                  className="relative flex h-[20px] w-[20px] items-center justify-center rounded-full border border-dashed border-line-focus bg-elevated text-ink-secondary hover:border-white hover:text-white cursor-pointer"
+                <ColorPickerSwatch
+                  value={activeHex}
+                  label="Custom color"
+                  initialTab="custom"
+                  onChange={(hex) => updateDrawing(drawing.id, { color: hex }, true)}
+                  className="h-[20px] w-[20px] rounded-full border border-dashed border-line-focus bg-elevated text-ink-secondary hover:border-line-focus hover:text-ink"
                 >
                   <Pipette className="h-2.5 w-2.5" />
-                  <input
-                    type="color"
-                    value={activeHex}
-                    aria-label="Custom hex color"
-                    onChange={(e) => updateDrawing(drawing.id, { color: e.target.value })}
-                    className="absolute inset-0 h-full w-full opacity-0 cursor-pointer"
-                  />
-                </label>
+                </ColorPickerSwatch>
               </div>
             </div>
 

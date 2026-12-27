@@ -1,3 +1,4 @@
+import { ColorPickerSwatch } from '@/components/shared/color-picker-swatch';
 import { NumberInput } from '@/components/ui/number-input';
 import { INDICATOR_SOURCES } from '@/lib/market/indicator-settings-utils';
 import { normalizeHexInput } from '@/lib/script/script-colors';
@@ -85,12 +86,13 @@ export function ScriptInputsTab({
           )}
           {inp.kind === 'color' && (
             <div className="flex items-center gap-2">
-              <input
-                type="color" value={normalizeHexInput(String(inp.value))}
-                onChange={(e) => onChange(inp.id, e.target.value)}
-                className="h-[26px] w-[36px] cursor-pointer rounded-[4px] border border-line bg-transparent p-0.5"
+              <ColorPickerSwatch
+                value={normalizeHexInput(String(inp.value))}
+                label={inp.title}
+                size="sm"
+                onChange={(hex) => onChange(inp.id, hex)}
               />
-              <span className="font-num text-[10.5px] text-ink-muted">{String(inp.value)}</span>
+              <span className="font-num text-[10.5px] uppercase text-ink-muted">{String(inp.value)}</span>
             </div>
           )}
           {(inp.kind === 'source' || (inp.kind === 'string' && inp.options)) && (
