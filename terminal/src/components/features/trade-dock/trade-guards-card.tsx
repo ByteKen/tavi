@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, ShieldOff } from 'lucide-react';
 import { NumberInput } from '@/components/ui/number-input';
+import { useDailyDdLockout } from '@/hooks/use-daily-dd-lockout';
 import { mt5Client } from '@/lib/bridge/mt5-client';
 import { tickBus } from '@/lib/market/tick-bus';
 import { savePersistedRiskGuards } from '@/lib/persistence/risk-guards-storage';
 import { cn } from '@/lib/utils';
-import { useDailyDdLockout, useDdLockoutStore } from '@/stores/dd-lockout-state';
+import { useDdLockoutStore } from '@/stores/dd-lockout-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import type { RiskGuardConfig } from '@/lib/market/market.types';
 

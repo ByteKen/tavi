@@ -56,4 +56,15 @@ describe('useChartTabsStore', () => {
     }
     expect(useChartTabsStore.getState().tabs.length).toBeLessThanOrEqual(MAX_CHART_TABS);
   });
+
+  it('opens a new tab for an unseen symbol and focuses existing tab without duplicating', () => {
+    useChartTabsStore.getState().openOrActivateTab('BTCUSD');
+    expect(useChartTabsStore.getState().tabs).toHaveLength(2);
+    expect(useWorkspaceStore.getState().symbol).toBe('BTCUSD');
+
+    useChartTabsStore.getState().openOrActivateTab('gold');
+    expect(useChartTabsStore.getState().tabs).toHaveLength(2);
+    expect(useChartTabsStore.getState().activeTabId).toBe('tab-1');
+    expect(useWorkspaceStore.getState().symbol).toBe('GOLD');
+  });
 });

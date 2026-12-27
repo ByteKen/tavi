@@ -9,6 +9,7 @@ import { AppPermissionModal } from '@/components/shared/app-permission-modal';
 import { WindowResizeHandles } from '@/components/shared/window-resize-handles';
 import { PanelResizer } from '@/components/ui/panel-resizer';
 import { getSymbolSpec } from '@/constants/symbols';
+import { usePaperBrokerSync } from '@/hooks/use-paper-broker-sync';
 import { tickBus } from '@/lib/market/tick-bus';
 import { loadTicketLots } from '@/lib/risk/ticket-storage';
 import { useAgentStore } from '@/stores/agent-state';
@@ -17,6 +18,7 @@ import { useAppPermissionsStore } from '@/stores/app-permissions-state';
 import { useChartTabsStore } from '@/stores/chart-tabs-state';
 import { useDrawingStore } from '@/stores/drawing-state';
 import { useOrderConfirmStore } from '@/stores/order-confirm-state';
+import { isLivePaperModeActive, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { getReplaySimulatedQuote, useReplayStore } from '@/stores/replay-state';
 import { useShareStore } from '@/stores/share-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
@@ -31,6 +33,7 @@ import {
 } from './terminal-shortcuts-utils';
 
 export function TerminalScreen() {
+  usePaperBrokerSync();
   const rightDockTab = useWorkspaceStore((s) => s.rightDockTab);
   const rightDockOpen = useWorkspaceStore((s) => s.rightDockOpen);
   const rightDockWidth = useWorkspaceStore((s) => s.rightDockWidth);
@@ -116,9 +119,12 @@ export function TerminalScreen() {
         const latest = tickBus.getLatest(store.symbol);
         if (!latest) return;
         const entry = isBuy ? latest.ask : latest.bid;
-        const send = () => store.submitOptimisticOrder({ symbol: store.symbol, side: orderSide, lots, entry, sl: 0, tp: 0 });
+        const paperMode = isLivePaperModeActive();
+        const send = () => (paperMode
+          ? usePaperTradingStore.getState().placeOrder({ symbol: store.symbol, side: orderSide, orderType: 'MARKET', lots, entry, sl: 0, tp: 0 })
+          : store.submitOptimisticOrder({ symbol: store.symbol, side: orderSide, lots, entry, sl: 0, tp: 0 }));
         if (store.riskGuards.requireConfirmation) {
-          useOrderConfirmStore.getState().requestConfirm({ symbol: store.symbol, side: orderSide, orderType: 'MARKET', lots, entry, sl: 0, tp: 0, isReplay: false, source: 'hotkey', onConfirm: send });
+          useOrderConfirmStore.getState().requestConfirm({ symbol: store.symbol, side: orderSide, orderType: 'MARKET', lots, entry, sl: 0, tp: 0, isReplay: false, isPaper: paperMode, source: 'hotkey', onConfirm: send });
         } else send();
         return;
       }

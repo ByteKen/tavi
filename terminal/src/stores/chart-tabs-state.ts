@@ -81,6 +81,7 @@ interface ChartTabsStore {
   activeTabId: string;
   activateTab: (id: string) => void;
   addTab: (symbol: SymbolCode, timeframe?: Timeframe) => void;
+  openOrActivateTab: (symbol: SymbolCode, timeframe?: Timeframe) => void;
   closeTab: (id: string) => void;
   replaceTabSymbol: (id: string, symbol: SymbolCode) => void;
   syncActiveTab: (symbol: SymbolCode, timeframe: Timeframe) => void;
@@ -116,6 +117,15 @@ export const useChartTabsStore = create<ChartTabsStore>((set, get) => ({
     saveChartTabs(nextTabs, created.id);
     set({ tabs: nextTabs, activeTabId: created.id });
     syncWorkspace(created.symbol, created.timeframe);
+  },
+
+  openOrActivateTab: (symbol, timeframe) => {
+    const existing = get().tabs.find((t) => t.symbol.toUpperCase() === symbol.toUpperCase());
+    if (existing) {
+      get().activateTab(existing.id);
+      return;
+    }
+    get().addTab(symbol, timeframe);
   },
 
   closeTab: (id) => {
@@ -160,3 +170,5 @@ export const useChartTabsStore = create<ChartTabsStore>((set, get) => ({
     get().activateTab(next.id);
   },
 }));
+
+if (import.meta.hot) import.meta.hot.dispose(() => window.location.reload());

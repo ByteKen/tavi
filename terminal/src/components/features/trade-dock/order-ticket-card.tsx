@@ -9,9 +9,10 @@ import {
 import { calculateRiskMetrics, defaultProtectionLevels, formatPrice } from '@/lib/risk/risk-utils';
 import { loadTicketLots, saveTicketLots } from '@/lib/risk/ticket-storage';
 import { cn } from '@/lib/utils';
+import { useDailyDdLockout } from '@/hooks/use-daily-dd-lockout';
 import { useBrokerSymbolsStore } from '@/stores/broker-symbols-state';
-import { useDailyDdLockout } from '@/stores/dd-lockout-state';
 import { useOrderConfirmStore } from '@/stores/order-confirm-state';
+import { useIsPaperMode, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { getReplaySimulatedQuote, useReplayStore } from '@/stores/replay-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { DdLockoutBanner } from './dd-lockout-banner';
@@ -43,6 +44,11 @@ export function OrderTicketCard() {
   const replayNotice = useReplayStore((s) => s.paperNotice);
   const replayError = useReplayStore((s) => s.paperError);
   const clearReplayMessages = useReplayStore((s) => s.clearPaperMessages);
+  const paperMode = useIsPaperMode();
+  const paperBalance = usePaperTradingStore((s) => s.account.balance);
+  const paperNotice = usePaperTradingStore((s) => s.notice);
+  const paperError = usePaperTradingStore((s) => s.error);
+  const clearPaperMessages = usePaperTradingStore((s) => s.clearMessages);
   useBrokerSymbolsStore((s) => s.version);
   const spec = getSymbolSpec(symbol);
   const [orderType, setOrderType] = useState<OrderType>('MARKET');
@@ -72,9 +78,11 @@ export function OrderTicketCard() {
   const quoteSnap = { bid, ask };
   const ddLockout = useDailyDdLockout();
   const ddLocked = !replayActive && ddLockout.locked;
-  const submitting = replayActive ? false : liveSubmitting;
-  const activeNotice = replayActive ? replayNotice : orderNotice;
-  const activeError = replayActive ? replayError : guardError;
+  const submitting = replayActive || paperMode ? false : liveSubmitting;
+  const activeNotice = replayActive ? replayNotice : paperMode ? paperNotice : orderNotice;
+  const activeError = replayActive ? replayError : paperMode ? paperError : guardError;
+  const dismissNotice = replayActive ? clearReplayMessages : paperMode ? clearPaperMessages : clearOrderNotice;
+  const dismissError = replayActive ? clearReplayMessages : paperMode ? clearPaperMessages : clearGuardError;
   useEffect(() => { if (!submitting) submitLockRef.current = false; }, [submitting, symbol]);
   useEffect(() => { setLoadedPreset(null); }, [symbol]);
 
@@ -104,7 +112,7 @@ export function OrderTicketCard() {
     if (field === 'sl') setSlInput(val); else setTpInput(val);
   };
 
-  const effectiveEquity = replayActive ? replayPaperEquity : (equity ?? balance);
+  const effectiveEquity = replayActive ? replayPaperEquity : paperMode ? paperBalance : (equity ?? balance);
   const metrics = useMemo(() => {
     const liveMid = quoteSnap.bid > 0 && quoteSnap.ask > 0 ? (quoteSnap.bid + quoteSnap.ask) / 2 : 0;
     const refEntry = orderType === 'MARKET' ? (liveMid || parsedEntry) : (parsedEntry || liveMid);
@@ -128,20 +136,18 @@ export function OrderTicketCard() {
     const latest = replayActive ? getReplaySimulatedQuote() : tickBus.getLatest(symbol);
     const levels = resolveOrderLevels({ orderType, side, entryInput: entryPrice, slInput: slEnabled ? slInput : '', tpInput: tpEnabled ? tpInput : '', bid: latest?.bid ?? quoteSnap.bid, ask: latest?.ask ?? quoteSnap.ask, stopPips: metrics.stopPips, targetPips: metrics.targetPips, spec });
     const dispatch = () => {
-      if (replayActive) {
-        useReplayStore.getState().placePaperOrder({ symbol, side, orderType, lots: effectiveLots, entry: levels.entry, sl: levels.sl, tp: levels.tp });
-        setLoadedPreset(null);
-        return;
-      }
+      const req = { symbol, side, orderType, lots: effectiveLots, entry: levels.entry, sl: levels.sl, tp: levels.tp };
+      if (replayActive) { useReplayStore.getState().placePaperOrder(req); setLoadedPreset(null); return; }
+      if (paperMode) { usePaperTradingStore.getState().placeOrder(req); setLoadedPreset(null); return; }
       submitLockRef.current = true;
-      submitOptimisticOrder({ symbol, side, orderType, lots: effectiveLots, entry: levels.entry, sl: levels.sl, tp: levels.tp });
+      submitOptimisticOrder(req);
       if (!useWorkspaceStore.getState().ghostOrders.some((g) => g.symbol === symbol)) submitLockRef.current = false;
       setLoadedPreset(null);
     };
     if (requireConfirmation) {
       useOrderConfirmStore.getState().requestConfirm({
         symbol, side, orderType, lots: effectiveLots, entry: levels.entry, sl: levels.sl, tp: levels.tp,
-        isReplay: replayActive, source: 'ticket', onConfirm: dispatch,
+        isReplay: replayActive, isPaper: paperMode, source: 'ticket', onConfirm: dispatch,
       });
       return;
     }
@@ -151,19 +157,13 @@ export function OrderTicketCard() {
   return (
     <section className="flex flex-col gap-2.5 p-3">
       <div className="flex flex-col gap-1.5">
-        <SegmentedTabs
-          items={ORDER_TABS}
-          value={orderType}
-          onChange={setOrderType}
-          layoutGroup="order-type"
-          variant="pill"
-        />
+        <SegmentedTabs items={ORDER_TABS} value={orderType} onChange={setOrderType} layoutGroup="order-type" variant="pill" />
         <div className="flex items-center justify-between rounded-[3px] border border-line-muted bg-surface-deep px-2 py-1 text-[9.5px] text-ink-muted">
           <span className="inline-flex items-center gap-1 font-medium text-ink-secondary">
             {orderType === 'MARKET' ? <Zap className="h-2.5 w-2.5" /> : <Clock className="h-2.5 w-2.5" />}
             {orderType === 'MARKET' ? 'Instant Execution' : orderType === 'LIMIT' ? 'Pending Limit Order' : 'Pending Stop Order'}
           </span>
-          <span>{replayActive ? 'Simulated Replay Fill' : orderType === 'MARKET' ? 'Live Ask / Bid' : orderType === 'LIMIT' ? 'Pullback trigger' : 'Breakout trigger'}</span>
+          <span>{replayActive ? 'Simulated Replay Fill' : paperMode ? 'Paper · Live Ask / Bid' : orderType === 'MARKET' ? 'Live Ask / Bid' : orderType === 'LIMIT' ? 'Pullback trigger' : 'Breakout trigger'}</span>
         </div>
       </div>
 
@@ -182,12 +182,12 @@ export function OrderTicketCard() {
       )}
 
       {activeNotice && (
-        <button type="button" onClick={replayActive ? clearReplayMessages : clearOrderNotice} className={cn('rounded-[4px] border px-2.5 py-1.5 text-left text-[10px] cursor-pointer', replayActive ? 'border-amber-500/55 bg-amber-500/14 text-amber-200' : 'border-bull/55 bg-bull/14 text-bull-bright')}>
+        <button type="button" onClick={dismissNotice} className={cn('rounded-[4px] border px-2.5 py-1.5 text-left text-[10px] cursor-pointer', replayActive ? 'border-amber-500/55 bg-amber-500/14 text-amber-200' : 'border-bull/55 bg-bull/14 text-bull-bright')}>
           {activeNotice}
         </button>
       )}
       {activeError && (
-        <button type="button" onClick={replayActive ? clearReplayMessages : clearGuardError} className="rounded-[4px] border border-bear/60 bg-bear/14 px-2.5 py-1.5 text-left text-[10px] text-bear-bright cursor-pointer">
+        <button type="button" onClick={dismissError} className="rounded-[4px] border border-bear/60 bg-bear/14 px-2.5 py-1.5 text-left text-[10px] text-bear-bright cursor-pointer">
           {activeError} (dismiss)
         </button>
       )}

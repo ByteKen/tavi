@@ -3,6 +3,7 @@ import { extractErrorMessage, mt5Client } from '@/lib/bridge/mt5-client';
 import { tickBus } from '@/lib/market/tick-bus';
 import { workspaceStorage } from '@/lib/persistence/workspace-storage';
 import { selectPositionsForCloseScope } from '@/lib/risk/bulk-close-utils';
+import { isLivePaperModeActive, usePaperTradingStore } from './paper-trading-state';
 import { getReplaySimulatedQuote, useReplayStore } from './replay-state';
 import {
   applyClosePosition,
@@ -45,6 +46,18 @@ export async function executeBulkClosePositions(
         paperNotice: `SIM Closed ${targets.length} positions`,
         paperError: null,
       });
+    }
+    return { attempted: targets.length, closed: targets.length, failed: 0, firstError: null };
+  }
+
+  if (isLivePaperModeActive()) {
+    const paper = usePaperTradingStore.getState();
+    const targets = selectPositionsForCloseScope(paper.account.positions, scope, activeSymbol, liveMarkFor);
+    for (const pos of targets) {
+      usePaperTradingStore.getState().closePosition(pos.id, liveMarkFor(pos.symbol) ?? pos.entry, 1);
+    }
+    if (targets.length > 1) {
+      usePaperTradingStore.setState({ notice: `PAPER Closed ${targets.length} positions`, error: null });
     }
     return { attempted: targets.length, closed: targets.length, failed: 0, firstError: null };
   }

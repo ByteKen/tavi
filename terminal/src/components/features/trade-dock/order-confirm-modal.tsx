@@ -56,7 +56,7 @@ export function OrderConfirmModal() {
               <div className="flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 text-ink" />
                 <h2 id="order-confirm-title" className="text-[13px] font-semibold text-ink">
-                  Confirm {pending.isReplay ? 'Simulated ' : ''}Order
+                  Confirm {pending.isReplay ? 'Simulated ' : pending.isPaper ? 'Paper ' : ''}Order
                 </h2>
               </div>
               <button type="button" aria-label="Cancel order" onClick={cancel} className="flex h-6 w-6 items-center justify-center rounded-[4px] text-ink-muted hover:bg-hover hover:text-ink cursor-pointer">
@@ -87,9 +87,11 @@ export function OrderConfirmModal() {
               <p className="text-[10.5px] text-ink-muted">
                 {pending.isReplay
                   ? 'Executes inside Bar Replay paper simulation.'
-                  : pending.source === 'hotkey'
-                    ? 'Triggered by instant order shortcut. Press Enter to send to MT5 or Esc to cancel.'
-                    : 'Press Enter to dispatch to MetaTrader 5 or Esc to cancel.'}
+                  : pending.isPaper
+                    ? 'Executes on your local Paper Account ($0 commission, live feed spread).'
+                    : pending.source === 'hotkey'
+                      ? 'Triggered by instant order shortcut. Press Enter to send to MT5 or Esc to cancel.'
+                      : 'Press Enter to dispatch to MetaTrader 5 or Esc to cancel.'}
               </p>
             </div>
 

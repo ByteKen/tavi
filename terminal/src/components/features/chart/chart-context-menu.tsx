@@ -14,6 +14,7 @@ import { useAlertStore } from '@/stores/alert-state';
 import { useDrawingStore } from '@/stores/drawing-state';
 import { useEconomicCalendarStore } from '@/stores/economic-calendar-state';
 import { useFibTemplatesStore } from '@/stores/fib-templates-state';
+import { isLivePaperModeActive, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { getReplaySimulatedQuote, useReplayStore } from '@/stores/replay-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import type { SymbolSpec } from '@/lib/market/market.types';
@@ -165,7 +166,8 @@ export function ChartContextMenu({
           onClick={() => run(() => {
             const ws = useWorkspaceStore.getState(); const rep = useReplayStore.getState();
             const q = rep.status === 'active' ? getReplaySimulatedQuote() : (tickBus.getLatest(selectedDrawing.symbol) ?? null);
-            const plan = buildPositionTicketPreset({ drawing: selectedDrawing, spec, liveQuote: q, accountEquity: rep.status === 'active' ? rep.paper.equity : (ws.equity ?? ws.balance), maxLots: ws.riskGuards.maxLots, fallbackLots: loadTicketLots() });
+            const acctEq = rep.status === 'active' ? rep.paper.equity : isLivePaperModeActive() ? usePaperTradingStore.getState().account.balance : (ws.equity ?? ws.balance);
+            const plan = buildPositionTicketPreset({ drawing: selectedDrawing, spec, liveQuote: q, accountEquity: acctEq, maxLots: ws.riskGuards.maxLots, fallbackLots: loadTicketLots() });
             if (plan) ws.loadTicketPreset(plan.preset);
           })}
         />

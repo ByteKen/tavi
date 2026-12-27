@@ -247,3 +247,4 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     set({ journal: next }); void workspaceStorage.deleteJournalEntry(id, next);
   },
 }));
+if (import.meta.hot) import.meta.hot.dispose(() => window.location.reload());

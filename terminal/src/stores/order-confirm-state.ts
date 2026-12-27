@@ -10,6 +10,7 @@ export interface PendingOrderConfirm {
   sl: number;
   tp: number;
   isReplay: boolean;
+  isPaper?: boolean;
   source: 'ticket' | 'hotkey';
   onConfirm: () => void;
 }

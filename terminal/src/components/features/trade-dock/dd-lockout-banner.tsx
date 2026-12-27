@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Lock, ShieldAlert, Unlock } from 'lucide-react';
 import { useDdLockoutStore } from '@/stores/dd-lockout-state';
-import type { LiveDdLockoutSnapshot } from '@/stores/dd-lockout-state';
+import type { LiveDdLockoutSnapshot } from '@/hooks/use-daily-dd-lockout';
 
 interface DdLockoutBannerProps {
   lockout: LiveDdLockoutSnapshot;

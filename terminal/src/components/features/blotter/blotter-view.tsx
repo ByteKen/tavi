@@ -6,6 +6,8 @@ import { isEaVersionOutdated } from '@/lib/history/performance-calendar-utils';
 import { tickBus } from '@/lib/market/tick-bus';
 import { cn } from '@/lib/utils';
 import { useBacktestStore } from '@/stores/backtest-state';
+import { useDataSourceStore } from '@/stores/data-source-state';
+import { useIsPaperMode, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { getReplaySimulatedQuote, useReplayStore } from '@/stores/replay-state';
 import { executeBulkClosePositions } from '@/stores/workspace-bulk-close';
 import { useWorkspaceStore } from '@/stores/workspace-state';
@@ -32,18 +34,26 @@ export function BlotterView() {
   const replayActive = useReplayStore((s) => s.status === 'active');
   const replayCursor = useReplayStore((s) => s.cursorIndex);
   const replayPaper = useReplayStore((s) => s.paper);
+  const paperMode = useIsPaperMode();
+  const livePaper = usePaperTradingStore((s) => s.account);
+  const paperRealizedDayPnl = usePaperTradingStore((s) => s.realizedDayPnl);
   const backtestTradeCount = useBacktestStore((s) => s.report?.trades.length ?? 0);
-  const positions = replayActive ? replayPaper.positions : livePositions;
-  const pendingOrders = replayActive ? replayPaper.pendingOrders : livePendingOrders;
+  const positions = replayActive ? replayPaper.positions : paperMode ? livePaper.positions : livePositions;
+  const pendingOrders = replayActive ? replayPaper.pendingOrders : paperMode ? livePaper.pendingOrders : livePendingOrders;
   const replayMark = replayActive ? (getReplaySimulatedQuote()?.mid ?? null) : null;
   const logs = useWorkspaceStore((s) => s.logs);
   const symbol = useWorkspaceStore((s) => s.symbol);
-  const balance = useWorkspaceStore((s) => s.balance);
-  const liveEquity = useWorkspaceStore((s) => s.equity);
-  const connected = useWorkspaceStore((s) => s.bridge.connected);
+  const wsBalance = useWorkspaceStore((s) => s.balance);
+  const wsLiveEquity = useWorkspaceStore((s) => s.equity);
+  const wsConnected = useWorkspaceStore((s) => s.bridge.connected);
+  const balance = paperMode ? livePaper.balance : wsBalance;
+  const liveEquity = paperMode ? null : wsLiveEquity;
+  const connected = paperMode ? true : wsConnected;
+  const activeSource = useDataSourceStore((s) => s.config.activeSource);
   const eaVersion = useWorkspaceStore((s) => s.bridge.eaVersion);
   const bundledEaVersion = useWorkspaceStore((s) => s.bridge.bundledEaVersion);
-  const realizedDayPnl = useWorkspaceStore((s) => s.realizedDayPnl);
+  const wsRealizedDayPnl = useWorkspaceStore((s) => s.realizedDayPnl);
+  const realizedDayPnl = paperMode ? paperRealizedDayPnl : wsRealizedDayPnl;
   const maxDd = useWorkspaceStore((s) => s.maxDailyDrawdownPct);
   const setTab = useWorkspaceStore((s) => s.setBlotterTab);
   const setBlotterHeight = useWorkspaceStore((s) => s.setBlotterHeight);
@@ -78,6 +88,7 @@ export function BlotterView() {
       if (pos) useReplayStore.getState().modifyPaperPosition(id, pos.entry, pos.tp);
       return;
     }
+    if (paperMode) { usePaperTradingStore.getState().moveToBreakeven(id); return; }
     moveToBe(id);
   };
 
@@ -86,11 +97,13 @@ export function BlotterView() {
     const pos = positions.find((p) => p.id === id);
     if (!pos) return;
     const mark = tickBus.getLatest(pos.symbol)?.mid ?? pos.entry;
+    if (paperMode) { usePaperTradingStore.getState().closePosition(id, mark, fraction); return; }
     closePosition(id, mark, fraction);
   };
 
   const handleCancelPending = (id: string) => {
     if (replayActive) { useReplayStore.getState().cancelPaperOrder(id); return; }
+    if (paperMode) { usePaperTradingStore.getState().cancelPendingOrder(id); return; }
     cancelPending(id);
   };
 
@@ -98,7 +111,7 @@ export function BlotterView() {
     { id: 'positions', label: replayActive ? 'Sim Trade' : 'Trade', badge: positions.length },
     { id: 'pending', label: replayActive ? 'Sim Pend' : 'Pending', badge: pendingOrders.length },
     { id: 'backtest', label: 'Backtest', badge: backtestTradeCount > 0 ? backtestTradeCount : undefined },
-    { id: 'mt5-log', label: 'MT5 Log' },
+    { id: 'mt5-log', label: activeSource === 'mt5' ? 'MT5 Log' : 'Feed Log' },
   ];
 
   return (
@@ -124,6 +137,11 @@ export function BlotterView() {
           {replayActive && (
             <span className="rounded-[5px] border border-amber-500/55 bg-amber-500/14 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-amber-300">
               REPLAY SIM
+            </span>
+          )}
+          {paperMode && (
+            <span className="rounded-[5px] border border-line-focus bg-elevated px-1.5 py-0.5 text-[9px] font-semibold uppercase text-ink-secondary">
+              PAPER
             </span>
           )}
           {showDdPill && (
@@ -170,7 +188,7 @@ export function BlotterView() {
                 <PositionsTableView
                   positions={positions}
                   activeSymbol={symbol}
-                  closingIds={replayActive ? [] : closingPositionIds}
+                  closingIds={replayActive || paperMode ? [] : closingPositionIds}
                   replayMark={replayMark}
                   onBe={handleBe}
                   onHalf={(id) => closeByFraction(id, 0.5)}
@@ -183,7 +201,7 @@ export function BlotterView() {
           {tab === 'pending' && (
             <PendingOrdersTableView
               orders={pendingOrders}
-              eaOutdated={replayActive ? false : eaOutdated}
+              eaOutdated={replayActive || paperMode ? false : eaOutdated}
               bundledEaVersion={bundledEaVersion}
               onCancel={handleCancelPending}
               onUpdateEa={() => setConnectModalOpen(true)}

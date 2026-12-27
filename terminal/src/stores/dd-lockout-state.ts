@@ -1,10 +1,7 @@
-import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { getSymbolSpec } from '@/constants/symbols';
 import { tickBus } from '@/lib/market/tick-bus';
 import { calculatePositionPnl } from '@/lib/risk/risk-utils';
-import { useReplayStore } from './replay-state';
-import { useWorkspaceStore } from './workspace-state';
 import type { Position } from '@/lib/market/market.types';
 
 const LS_KEY = 'tavi.dd-lockout.v1';
@@ -184,65 +181,4 @@ export function checkDailyDdLockoutGuard(
   });
   if (res.shouldLatch) st.latchLockout(today, res.effectiveDdPct);
   return { reason: res.reason, ddPct, overridden: res.overridden };
-}
-
-export interface LiveDdLockoutSnapshot extends DailyDdLockoutEval {
-  liveDdPct: number;
-  maxDailyDrawdownPct: number;
-  hardLockEnabled: boolean;
-}
-
-/** Reactive hook for OrderTicketCard and TradeGuardsCard that auto-latches when live DD hits the daily cap. */
-export function useDailyDdLockout(): LiveDdLockoutSnapshot {
-  const balance = useWorkspaceStore((s) => s.balance);
-  const equity = useWorkspaceStore((s) => s.equity);
-  const realizedDayPnl = useWorkspaceStore((s) => s.realizedDayPnl);
-  const positions = useWorkspaceStore((s) => s.positions);
-  const maxDailyDrawdownPct = useWorkspaceStore((s) => s.riskGuards.maxDailyDrawdownPct);
-  const connected = useWorkspaceStore((s) => s.bridge.connected);
-  const replayActive = useReplayStore((s) => s.status === 'active');
-
-  const hardLockEnabled = useDdLockoutStore((s) => s.hardLockEnabled);
-  const lockedUtcDay = useDdLockoutStore((s) => s.lockedUtcDay);
-  const lockedAtPct = useDdLockoutStore((s) => s.lockedAtPct);
-  const overrideUtcDay = useDdLockoutStore((s) => s.overrideUtcDay);
-  const latchLockout = useDdLockoutStore((s) => s.latchLockout);
-
-  const [, setTickPulse] = useState(0);
-  const posKey = positions.map((p) => p.symbol).sort().join(',');
-
-  useEffect(() => {
-    if (positions.length === 0) return;
-    let lastMs = 0;
-    const unsubs = [...new Set(positions.map((p) => p.symbol))].map((sym) =>
-      tickBus.subscribe(sym, () => {
-        const now = Date.now();
-        if (now - lastMs < 500) return;
-        lastMs = now;
-        setTickPulse((n) => (n + 1) % 100_000);
-      }),
-    );
-    return () => { for (const u of unsubs) u(); };
-  }, [posKey, positions.length]);
-
-  const floatingPnl = computeFloatingPnlFromTicks(balance, equity, positions);
-  const liveDdPct = computeLiveDailyDdPct({ balance, equity, realizedDayPnl, floatingPnl });
-  const today = utcDayKey();
-  const evaluated = evaluateDailyDdLockout({
-    hardLockEnabled,
-    maxDailyDrawdownPct,
-    ddUsedPct: liveDdPct,
-    lockedUtcDay,
-    lockedAtPct,
-    overrideUtcDay,
-    utcDay: today,
-  });
-
-  useEffect(() => {
-    if (connected && !replayActive && evaluated.shouldLatch) {
-      latchLockout(today, evaluated.effectiveDdPct);
-    }
-  }, [connected, replayActive, evaluated.shouldLatch, evaluated.effectiveDdPct, today, latchLockout]);
-
-  return { ...evaluated, liveDdPct, maxDailyDrawdownPct, hardLockEnabled };
 }

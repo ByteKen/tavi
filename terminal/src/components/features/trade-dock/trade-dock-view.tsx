@@ -5,6 +5,7 @@ import { ObjectTreeDockView } from '@/components/features/object-tree/object-tre
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { MiniWatchlistCard } from './mini-watchlist-card';
 import { OrderTicketCard } from './order-ticket-card';
+import { PaperAccountBanner } from './paper-account-banner';
 import { ReplaySimBanner } from './replay-sim-banner';
 import { TradeChecklistCard } from './trade-checklist-card';
 import { TradeGuardsCard } from './trade-guards-card';
@@ -41,6 +42,7 @@ export function TradeDockView() {
               className="flex h-full flex-col overflow-y-auto"
             >
               <ReplaySimBanner />
+              <PaperAccountBanner />
               <OrderTicketCard />
               <div className="mx-3 h-px shrink-0 bg-line" />
               <TradeGuardsCard />
@@ -56,7 +58,7 @@ export function TradeDockView() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={PANEL_FADE}
-              className="flex h-full flex-col overflow-y-auto"
+              className="flex h-full flex-col overflow-hidden"
             >
               <MiniWatchlistCard expanded />
             </motion.div>

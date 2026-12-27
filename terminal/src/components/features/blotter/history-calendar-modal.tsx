@@ -10,7 +10,10 @@ import {
   buildEquityCurve, buildMonthCalendar, isEaVersionOutdated,
   parseTradeDate, summarizeTrades, toLocalDateKey,
 } from '@/lib/history/performance-calendar-utils';
+import { formatMoney } from '@/lib/risk/risk-utils';
 import { cn } from '@/lib/utils';
+import { useDataSourceStore } from '@/stores/data-source-state';
+import { usePaperTradingStore } from '@/stores/paper-trading-state';
 import { useShareStore } from '@/stores/share-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { TradeHistoryTableView } from './blotter-history-journal-view';
@@ -26,12 +29,16 @@ export function HistoryCalendarModal() {
   const open = useWorkspaceStore((s) => s.historyModalOpen);
   const setOpen = useWorkspaceStore((s) => s.setHistoryModalOpen);
   const setConnectModalOpen = useWorkspaceStore((s) => s.setConnectModalOpen);
-  const history = useWorkspaceStore((s) => s.history);
+  const wsHistory = useWorkspaceStore((s) => s.history);
   const historyLoadedDays = useWorkspaceStore((s) => s.historyLoadedDays);
   const historySyncing = useWorkspaceStore((s) => s.historySyncing);
   const journal = useWorkspaceStore((s) => s.journal);
   const bridge = useWorkspaceStore((s) => s.bridge);
   const requestSync = useWorkspaceStore((s) => s.requestMt5DealsSync);
+  const activeSource = useDataSourceStore((s) => s.config.activeSource);
+  const paperAccount = usePaperTradingStore((s) => s.account);
+  const isPaperLedger = activeSource !== 'mt5';
+  const history = isPaperLedger ? paperAccount.history : wsHistory;
 
   const now = new Date();
   const [view, setView] = useState<ModalTab>('calendar');
@@ -44,15 +51,15 @@ export function HistoryCalendarModal() {
   const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
-    if (!open || !bridge.connected) return;
+    if (!open || isPaperLedger || !bridge.connected) return;
     void requestSync(useWorkspaceStore.getState().historyLoadedDays);
-  }, [open, bridge.connected, requestSync]);
+  }, [open, isPaperLedger, bridge.connected, requestSync]);
 
   useEffect(() => {
-    if (!open || !bridge.connected) return;
+    if (!open || isPaperLedger || !bridge.connected) return;
     const needed = requiredDaysForMonth(year, monthIndex);
     if (needed > historyLoadedDays) void requestSync(needed);
-  }, [open, bridge.connected, year, monthIndex, historyLoadedDays, requestSync]);
+  }, [open, isPaperLedger, bridge.connected, year, monthIndex, historyLoadedDays, requestSync]);
 
   const symbolOptions = useMemo(
     () => Array.from(new Set(history.map((r) => r.symbol))).sort(),
@@ -117,7 +124,7 @@ export function HistoryCalendarModal() {
     setSelectedDateKey(dateKey);
   };
 
-  const eaOutdated = bridge.connected && isEaVersionOutdated(bridge.eaVersion, 1, 40);
+  const eaOutdated = !isPaperLedger && bridge.connected && isEaVersionOutdated(bridge.eaVersion, 1, 40);
 
   return (
     <AnimatePresence>
@@ -139,7 +146,8 @@ export function HistoryCalendarModal() {
             className="flex h-[min(780px,90vh)] w-[min(1180px,95vw)] flex-col overflow-hidden rounded-[8px] border border-line bg-surface shadow-2xl"
           >
             <HistoryCalendarHeader
-              connected={bridge.connected} accountLabel={bridge.accountLabel} totalCount={history.length}
+              connected={bridge.connected} isPaper={isPaperLedger}
+              accountLabel={isPaperLedger ? formatMoney(paperAccount.balance) : bridge.accountLabel} totalCount={history.length}
               loadedRangeLabel={formatHistoryRangeLabel(historyLoadedDays)}
               symbolOptions={symbolOptions} symbolFilter={symbolFilter} scope={scope} view={view}
               syncing={syncing || historySyncing}
@@ -197,24 +205,26 @@ export function HistoryCalendarModal() {
                     ))}
                   </div>
                   <div className="flex items-center gap-2">
-                    <div className="flex rounded-[3px] border border-line bg-elevated p-0.5 font-num text-[9.5px]">
-                      {HISTORY_RANGE_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.days}
-                          type="button"
-                          disabled={!bridge.connected || historySyncing}
-                          onClick={() => void requestSync(opt.days)}
-                          className={cn(
-                            'rounded-[2px] px-1.5 py-0.5 font-medium transition-colors cursor-pointer disabled:opacity-40',
-                            activeHistoryRangeTier(historyLoadedDays) === opt.days
-                              ? 'bg-white text-black font-semibold'
-                              : 'text-ink-muted hover:text-ink',
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+                    {!isPaperLedger && (
+                      <div className="flex rounded-[3px] border border-line bg-elevated p-0.5 font-num text-[9.5px]">
+                        {HISTORY_RANGE_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.days}
+                            type="button"
+                            disabled={!bridge.connected || historySyncing}
+                            onClick={() => void requestSync(opt.days)}
+                            className={cn(
+                              'rounded-[2px] px-1.5 py-0.5 font-medium transition-colors cursor-pointer disabled:opacity-40',
+                              activeHistoryRangeTier(historyLoadedDays) === opt.days
+                                ? 'bg-white text-black font-semibold'
+                                : 'text-ink-muted hover:text-ink',
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <span className="font-num text-ink-muted">
                       {tableRecords.length} of {filteredRecords.length} deals
                     </span>

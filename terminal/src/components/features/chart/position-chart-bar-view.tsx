@@ -5,6 +5,7 @@ import { extractErrorMessage, mt5Client } from '@/lib/bridge/mt5-client';
 import { tickBus } from '@/lib/market/tick-bus';
 import { calculatePositionPnl, formatPrice, formatSignedMoney } from '@/lib/risk/risk-utils';
 import { cn } from '@/lib/utils';
+import { useIsPaperMode, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { useReplayStore } from '@/stores/replay-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { computeSpawnPrice, usePositionBarStore, validateDraftProtection } from './position-bar-state';
@@ -20,6 +21,7 @@ interface PositionChartBarViewProps {
 export function PositionChartBarView({ position, spec, chart }: PositionChartBarViewProps) {
   const requireConfirmation = useWorkspaceStore((s) => s.riskGuards.requireConfirmation);
   const replayActive = useReplayStore((s) => s.status === 'active');
+  const paperMode = useIsPaperMode();
   const replayCursor = useReplayStore((s) => s.cursorIndex);
   const replaySourceBars = useReplayStore((s) => s.sourceBars);
   const replaySpread = useReplayStore((s) => s.config.spreadPips);
@@ -91,38 +93,26 @@ export function PositionChartBarView({ position, spec, chart }: PositionChartBar
 
   const handleApply = async () => {
     if (!dirty || validationErr || saving) return;
-    if (replayActive) {
-      useReplayStore.getState().modifyPaperPosition(position.id, effectiveSl, effectiveTp);
-      resetDraft();
-      return;
-    }
-    setSaving(true);
-    setError(null);
+    if (replayActive) { useReplayStore.getState().modifyPaperPosition(position.id, effectiveSl, effectiveTp); resetDraft(); return; }
+    if (paperMode) { usePaperTradingStore.getState().commitProtection(position.id, effectiveSl, effectiveTp); resetDraft(); return; }
+    setSaving(true); setError(null);
     try {
       await mt5Client.modifyPosition(position.id, effectiveSl, effectiveTp);
-      useWorkspaceStore.setState((s) => ({
-        positions: s.positions.map((p) => (p.id === position.id ? { ...p, sl: effectiveSl, tp: effectiveTp } : p)),
-      }));
+      useWorkspaceStore.setState((s) => ({ positions: s.positions.map((p) => (p.id === position.id ? { ...p, sl: effectiveSl, tp: effectiveTp } : p)) }));
       const slTxt = effectiveSl > 0 ? formatPrice(effectiveSl, spec.precision) : 'OFF';
       const tpTxt = effectiveTp > 0 ? formatPrice(effectiveTp, spec.precision) : 'OFF';
       appendBridgeLog('INFO', `Modified ${position.symbol} #${position.id} · SL ${slTxt} · TP ${tpTxt}`);
       resetDraft();
-    } catch (err) {
-      setError(extractErrorMessage(err));
-    } finally {
-      setSaving(false);
-    }
+    } catch (err) { setError(extractErrorMessage(err)); }
+    finally { setSaving(false); }
   };
 
   const handleClose = () => {
     if (closing) return;
     if (requireConfirmation && !confirmClose) { setConfirmClose(true); return; }
     setConfirmClose(false);
-    if (replayActive) {
-      useReplayStore.getState().closePaperPosition(position.id, 1);
-      clear();
-      return;
-    }
+    if (replayActive) { useReplayStore.getState().closePaperPosition(position.id, 1); clear(); return; }
+    if (paperMode) { usePaperTradingStore.getState().closePosition(position.id, mark, 1); clear(); return; }
     closePosition(position.id, mark, 1);
   };
 
@@ -160,7 +150,7 @@ export function PositionChartBarView({ position, spec, chart }: PositionChartBar
               : 'border-[#c9973b]/70 bg-[#c9973b]/12 text-[#f0c56d] hover:bg-[#c9973b]/22',
           )}
         >
-          <span>{closing ? 'CLOSING…' : confirmClose ? `CONFIRM CLOSE ${position.lots.toFixed(2)}` : `${replayActive ? 'SIM ' : ''}CLOSE ${sideWord} ${position.lots.toFixed(2)}`}</span>
+          <span>{closing ? 'CLOSING…' : confirmClose ? `CONFIRM CLOSE ${position.lots.toFixed(2)}` : `${replayActive ? 'SIM ' : paperMode ? 'PAPER ' : ''}CLOSE ${sideWord} ${position.lots.toFixed(2)}`}</span>
           <span className={cn('text-[10.5px]', confirmClose ? 'text-white/90' : livePnl >= 0 ? 'text-bull-bright' : 'text-bear-bright')}>
             {formatSignedMoney(livePnl)}
           </span>

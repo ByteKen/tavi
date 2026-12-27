@@ -6,6 +6,7 @@ export type KpiScope = 'month' | 'all';
 
 interface HistoryCalendarHeaderProps {
   connected: boolean;
+  isPaper?: boolean;
   accountLabel: string;
   totalCount: number;
   loadedRangeLabel: string;
@@ -24,6 +25,7 @@ interface HistoryCalendarHeaderProps {
 
 export function HistoryCalendarHeader({
   connected,
+  isPaper = false,
   accountLabel,
   totalCount,
   loadedRangeLabel,
@@ -44,15 +46,24 @@ export function HistoryCalendarHeader({
       <div className="flex items-center gap-2.5">
         <CalendarDays className="h-4 w-4 text-ink" />
         <div>
-          <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-ink">
-            Performance Calendar &amp; Trade History
-          </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-ink">
+              Performance Calendar &amp; Trade History
+            </h2>
+            {isPaper && (
+              <span className="rounded-[3px] border border-line-focus bg-elevated px-1.5 py-0.5 font-num text-[9px] font-semibold tracking-[0.06em] text-ink-secondary">
+                PAPER
+              </span>
+            )}
+          </div>
           <p className="text-[10px] text-ink-muted">
-            {connected
-              ? syncing
-                ? `Loading ${loadedRangeLabel} MT5 deal window · ${accountLabel}…`
-                : `Live MT5 deal ledger · ${accountLabel} · ${loadedRangeLabel} window loaded`
-              : 'Saved local ledger · Connect MT5 to sync closed deals'}
+            {isPaper
+              ? `Paper trading history · Balance ${accountLabel} · Isolated from MT5`
+              : connected
+                ? syncing
+                  ? `Loading ${loadedRangeLabel} MT5 deal window · ${accountLabel}…`
+                  : `Live MT5 deal ledger · ${accountLabel} · ${loadedRangeLabel} window loaded`
+                : 'Saved local ledger · Connect MT5 to sync closed deals'}
           </p>
         </div>
       </div>
@@ -117,14 +128,16 @@ export function HistoryCalendarHeader({
           <Share2 className="h-3 w-3" /> Share
         </button>
 
-        <button
-          type="button"
-          disabled={!connected || syncing}
-          onClick={onSync}
-          className="inline-flex h-[26px] items-center gap-1 rounded-[4px] border border-line bg-elevated px-2 text-[10px] font-medium text-ink-secondary transition-colors hover:border-line-focus hover:text-ink disabled:opacity-40 cursor-pointer"
-        >
-          <RefreshCw className={cn('h-3 w-3', syncing && 'animate-spin')} /> Sync MT5
-        </button>
+        {!isPaper && (
+          <button
+            type="button"
+            disabled={!connected || syncing}
+            onClick={onSync}
+            className="inline-flex h-[26px] items-center gap-1 rounded-[4px] border border-line bg-elevated px-2 text-[10px] font-medium text-ink-secondary transition-colors hover:border-line-focus hover:text-ink disabled:opacity-40 cursor-pointer"
+          >
+            <RefreshCw className={cn('h-3 w-3', syncing && 'animate-spin')} /> Sync MT5
+          </button>
+        )}
 
         <button
           type="button"

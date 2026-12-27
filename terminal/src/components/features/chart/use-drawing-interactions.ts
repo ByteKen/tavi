@@ -11,6 +11,7 @@ import { useAgentStore } from '@/stores/agent-state';
 import { useDrawingPrefsStore } from '@/stores/drawing-prefs-state';
 import { useDrawingStore } from '@/stores/drawing-state';
 import { useFibTemplatesStore } from '@/stores/fib-templates-state';
+import { isLivePaperModeActive, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { useReplayStore } from '@/stores/replay-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { computeDrawingMovePatch, createDraftItem, cursorForHandle, isFreehandTool, isSingleClickTool } from './drawing-drag-utils';
@@ -50,7 +51,7 @@ export function useDrawingInteractions({ containerRef, chart, series, primitive,
     const setCursorStyle = (next: string) => { if (el.style.cursor !== next) el.style.cursor = next; };
     const lockChart = (locked: boolean) => { try { chart.applyOptions({ handleScroll: !locked, handleScale: !locked }); } catch { /* disposed */ } };
     setCursorStyle('crosshair');
-    const getLivePositions = () => { const rp = useReplayStore.getState(); return rp.status === 'active' ? rp.paper.positions : useWorkspaceStore.getState().positions; };
+    const getLivePositions = () => { const rp = useReplayStore.getState(); return rp.status === 'active' ? rp.paper.positions : isLivePaperModeActive() ? usePaperTradingStore.getState().account.positions : useWorkspaceStore.getState().positions; };
     const getCoordCtx = () => { const ws = useWorkspaceStore.getState(); return { chart, series, bars: getMarketDataset(ws.symbol, ws.timeframe).bars, stepSec: timeframeSeconds(ws.timeframe) }; };
     const localXY = (e: { clientX: number; clientY: number }) => {
       const r = el.getBoundingClientRect();
@@ -168,15 +169,18 @@ export function useDrawingInteractions({ containerRef, chart, series, primitive,
     };
 
     const onMove = (e: PointerEvent) => {
+      const sess = sessionRef.current;
+      // Skip hover hit-testing and getBoundingClientRect reflows while actively panning the chart.
+      if (!sess && (e.buttons & 1) !== 0) return;
       const { x, y, width, height } = localXY(e);
       lastPt = { x, y, valid: true };
-      const sess = sessionRef.current;
       if (sess?.type === 'position') {
         const raw = series.coordinateToPrice(y);
         if (raw === null) return;
         const nextPrice = Number(Number(raw).toFixed(spec.precision));
         sess.drag = { ...sess.drag, price: nextPrice, y }; setSlTpDrag(sess.drag);
         if (sess.drag.isDraft) usePositionBarStore.getState().setDraftField(sess.drag.field, nextPrice);
+        else if (isLivePaperModeActive()) usePaperTradingStore.getState().previewProtection(sess.drag.positionId, sess.drag.field, nextPrice);
         else useWorkspaceStore.getState().previewPositionProtection(sess.drag.positionId, sess.drag.field, nextPrice);
         return;
       }
@@ -201,7 +205,7 @@ export function useDrawingInteractions({ containerRef, chart, series, primitive,
       const sess = sessionRef.current;
       if (!sess) return;
       const { x, y } = localXY(e);
-      if (sess.type === 'position') { if (!sess.drag.isDraft) useWorkspaceStore.getState().commitPositionProtection(sess.drag.positionId, sess.drag.field, sess.drag.price); setSlTpDrag(null); setCursorStyle('crosshair'); }
+      if (sess.type === 'position') { if (!sess.drag.isDraft) { if (isLivePaperModeActive()) { const p = usePaperTradingStore.getState().account.positions.find((x) => x.id === sess.drag.positionId); if (p) usePaperTradingStore.getState().commitProtection(p.id, sess.drag.field === 'sl' ? sess.drag.price : p.sl, sess.drag.field === 'tp' ? sess.drag.price : p.tp); } else useWorkspaceStore.getState().commitPositionProtection(sess.drag.positionId, sess.drag.field, sess.drag.price); } setSlTpDrag(null); setCursorStyle('crosshair'); }
       else if (sess.type === 'create') {
         if (sess.clickMode) return;
         if (Math.hypot(x - sess.downX, y - sess.downY) < 6 && !isFreehandTool(sess.draft.kind)) { sess.clickMode = true; lockChart(false); return; }

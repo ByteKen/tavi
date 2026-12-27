@@ -13,11 +13,13 @@ import { useBrokerSymbolsStore } from '@/stores/broker-symbols-state';
 import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
 import { useDrawingPrefsStore } from '@/stores/drawing-prefs-state';
 import { useDrawingStore } from '@/stores/drawing-state';
+import { useIsPaperMode, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { useReplayStore } from '@/stores/replay-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { ReplayControlBar } from '@/components/features/replay/replay-control-bar';
 import { ReplayCutOverlay } from '@/components/features/replay/replay-cut-overlay';
 import { ChartContextMenu } from './chart-context-menu';
+import { ChartEmptyOverlay } from './chart-empty-overlay';
 import { ChartNewsMarkers } from './chart-news-markers';
 import { ChartOhlcHeader } from './chart-ohlc-header';
 import { ChartScriptTablesOverlay } from './chart-script-tables-overlay';
@@ -49,7 +51,9 @@ export function ChartView() {
   const positions = useWorkspaceStore((s) => s.positions);
   const replayActive = useReplayStore((s) => s.status === 'active');
   const paperPositions = useReplayStore((s) => s.paper.positions);
-  const activePositions = replayActive ? paperPositions : positions;
+  const paperMode = useIsPaperMode();
+  const livePaperPositions = usePaperTradingStore((s) => s.account.positions);
+  const activePositions = replayActive ? paperPositions : paperMode ? livePaperPositions : positions;
   const ghostOrders = useWorkspaceStore((s) => s.ghostOrders);
   const showEma = useWorkspaceStore((s) => s.showEma);
   const showVwap = useWorkspaceStore((s) => s.showVwap);
@@ -58,8 +62,6 @@ export function ChartView() {
   const drawingsVisible = useWorkspaceStore((s) => s.drawingsVisible);
   const chartPanMode = useWorkspaceStore((s) => s.chartPanMode);
   const resetChartViewSeq = useWorkspaceStore((s) => s.resetChartViewSeq);
-  const bridge = useWorkspaceStore((s) => s.bridge);
-  const setConnectModalOpen = useWorkspaceStore((s) => s.setConnectModalOpen);
 
   const allDrawings = useDrawingStore((s) => s.drawings);
   const selectedId = useDrawingStore((s) => s.selectedId);
@@ -114,9 +116,29 @@ export function ChartView() {
   useEffect(() => {
     if (!chart) return;
     const unregister = registerChartSnapshotter((opts) => renderChartPng(chart, symbol, timeframe, { series: candleSeries, ...opts }));
-    const warmTimer = hasBars ? window.setTimeout(() => { renderChartPng(chart, symbol, timeframe, { series: candleSeries, allowReframe: false, allowFallback: false }); }, 750) : null;
+    let warmTimer: number | null = null;
+    let idleId: number | null = null;
+    let pointerDown = false;
+    const onDown = () => { pointerDown = true; };
+    const onUp = () => { pointerDown = false; };
+    window.addEventListener('pointerdown', onDown, { capture: true, passive: true });
+    window.addEventListener('pointerup', onUp, { capture: true, passive: true });
+    const runWarm = () => {
+      warmTimer = null; idleId = null;
+      if (pointerDown) { warmTimer = window.setTimeout(scheduleWarm, 1200); return; }
+      renderChartPng(chart, symbol, timeframe, { series: candleSeries, allowReframe: false, allowFallback: false });
+    };
+    const scheduleWarm = () => {
+      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+      if (ric) idleId = ric(runWarm, { timeout: 3000 });
+      else runWarm();
+    };
+    if (hasBars) warmTimer = window.setTimeout(scheduleWarm, 2200);
     return () => {
+      window.removeEventListener('pointerdown', onDown, { capture: true });
+      window.removeEventListener('pointerup', onUp, { capture: true });
       if (warmTimer !== null) window.clearTimeout(warmTimer);
+      if (idleId !== null) (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(idleId);
       if (hasBars) {
         const snap = renderChartPng(chart, symbol, timeframe, { series: candleSeries, allowReframe: false, allowFallback: false });
         if (snap) void agentClient.submitSnapshot(snap).then((m) => { if (m) useAgentStore.getState().setLatestSnapshot(m); });
@@ -153,35 +175,7 @@ export function ChartView() {
       <div ref={containerRef} onContextMenu={handleContextMenu} className="relative z-10 h-full w-full" />
       <ChartNewsMarkers containerRef={containerRef} chart={chart} series={candleSeries} symbol={symbol} timeframe={timeframe} hasBars={hasBars} />
 
-      {/* Empty / Connecting state overlay when no live MT5 bars are loaded */}
-      {!hasBars && (
-        <div className="pointer-events-none absolute inset-0 z-15 flex flex-col items-center justify-center gap-2.5 pt-24">
-          {bridge.connected ? (
-            <span className="glass-pill rounded-[4px] border border-line px-3 py-1.5 font-num text-[11px] text-ink-secondary">
-              Loading {symbol} {timeframe} history from MT5…
-            </span>
-          ) : bridge.supervisorState === 'WAITING_HANDSHAKE' || bridge.supervisorState === 'UPDATING' ? (
-            <span className="glass-pill rounded-[4px] border border-line px-3 py-1.5 font-num text-[11px] text-ink-secondary">
-              {bridge.supervisorState === 'UPDATING'
-                ? 'MT5 is installing LiveUpdate and restarting…'
-                : 'Booting MetaTrader 5 & waiting for TaviBridge EA…'}
-            </span>
-          ) : (
-            <div className="pointer-events-auto flex flex-col items-center gap-2 rounded-[6px] border border-line bg-elevated/92 px-4 py-3 text-center backdrop-blur-sm">
-              <span className="text-[11.5px] font-medium text-ink">
-                {bridge.supervisorError ?? 'MetaTrader 5 is not connected'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setConnectModalOpen(true)}
-                className="h-[28px] rounded-[4px] bg-white px-3 text-[11px] font-semibold text-black transition-colors hover:bg-neutral-200 cursor-pointer"
-              >
-                Connect MT5
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {!hasBars && <ChartEmptyOverlay symbol={symbol} timeframe={timeframe} />}
 
       {/* Top HUD Overlay Layer */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-1.5">
