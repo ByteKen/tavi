@@ -2,7 +2,9 @@ import { useEffect, useRef } from 'react';
 import {
   ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Scissors, Upload, X,
 } from 'lucide-react';
+import { HeaderTooltip } from '@/components/ui/header-tooltip';
 import { parseCsvOhlcv } from '@/lib/backtest/csv-ohlcv-parser';
+import { getCurrentReplayBar } from '@/lib/backtest/replay-timeframe-utils';
 import { formatMoney, formatSignedMoney } from '@/lib/risk/risk-utils';
 import { cn } from '@/lib/utils';
 import { useBacktestStore } from '@/stores/backtest-state';
@@ -19,6 +21,8 @@ export function ReplayControlBar() {
   const sourceBars = useReplayStore((s) => s.sourceBars);
   const sourceLabel = useReplayStore((s) => s.sourceLabel);
   const cursorIndex = useReplayStore((s) => s.cursorIndex);
+  const formingBar = useReplayStore((s) => s.formingBar);
+  const pendingTimeframe = useReplayStore((s) => s.pendingTimeframe);
   const paper = useReplayStore((s) => s.paper);
   const enterPickMode = useReplayStore((s) => s.enterPickMode);
   const startReplayAt = useReplayStore((s) => s.startReplayAt);
@@ -68,11 +72,15 @@ export function ReplayControlBar() {
 
   if (status !== 'active' || sourceBars.length === 0) return null;
 
-  const curBar = sourceBars[cursorIndex];
+  const curBar = getCurrentReplayBar(sourceBars, cursorIndex, formingBar);
   const atStart = cursorIndex <= 1;
-  const atEnd = cursorIndex >= sourceBars.length - 1;
+  const atEnd = !formingBar && cursorIndex >= sourceBars.length - 1;
   const netPnl = paper.equity - paper.initialCapital;
-  const tsLabel = curBar ? new Date(curBar.time * 1000).toISOString().slice(5, 16).replace('T', ' ') : '';
+  const tsLabel = pendingTimeframe
+    ? `Syncing ${pendingTimeframe}…`
+    : curBar
+      ? new Date(curBar.time * 1000).toISOString().slice(5, 16).replace('T', ' ')
+      : '';
 
   const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -98,44 +106,40 @@ export function ReplayControlBar() {
         REPLAY
       </span>
 
-      <button
-        type="button"
-        title="Pick new start candle"
+      <ReplayTipButton
+        tip="Pick new start candle"
         onClick={() => enterPickMode(symbol, timeframe)}
         className="flex h-[26px] w-[26px] items-center justify-center rounded-full border border-line bg-elevated text-ink-secondary hover:border-amber-500/60 hover:text-amber-300 cursor-pointer"
       >
         <Scissors className="h-3 w-3" />
-      </button>
+      </ReplayTipButton>
 
-      <button
-        type="button"
+      <ReplayTipButton
+        tip="Step back 1 bar (←)"
         disabled={atStart}
-        title="Step back 1 bar (←)"
         onClick={stepBackward}
         className="flex h-[26px] w-[26px] items-center justify-center rounded-full border border-line bg-elevated text-ink-secondary hover:border-line-focus hover:text-ink disabled:opacity-35 cursor-pointer"
       >
         <ChevronLeft className="h-3.5 w-3.5" />
-      </button>
+      </ReplayTipButton>
 
-      <button
-        type="button"
+      <ReplayTipButton
+        tip={playing ? 'Pause (Space)' : 'Play (Space)'}
         disabled={atEnd && !playing}
-        title={playing ? 'Pause (Space)' : 'Play (Space)'}
         onClick={togglePlay}
         className="flex h-[28px] w-[28px] items-center justify-center rounded-full bg-amber-400 text-black hover:bg-amber-300 disabled:opacity-40 cursor-pointer"
       >
         {playing ? <Pause className="h-3.5 w-3.5 fill-current" /> : <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />}
-      </button>
+      </ReplayTipButton>
 
-      <button
-        type="button"
+      <ReplayTipButton
+        tip="Step forward 1 bar (→)"
         disabled={atEnd}
-        title="Step forward 1 bar (→)"
         onClick={stepForward}
         className="flex h-[26px] w-[26px] items-center justify-center rounded-full border border-line bg-elevated text-ink-secondary hover:border-line-focus hover:text-ink disabled:opacity-35 cursor-pointer"
       >
         <ChevronRight className="h-3.5 w-3.5" />
-      </button>
+      </ReplayTipButton>
 
       <select
         aria-label="Replay speed"
@@ -168,41 +172,54 @@ export function ReplayControlBar() {
 
       <span className="h-4 w-px bg-line" />
 
-      <div className="flex items-center gap-1.5 px-1 font-num text-[10px] whitespace-nowrap" title={`Source: ${sourceLabel}`}>
+      <div className="group/tip relative flex items-center gap-1.5 px-1 font-num text-[10px] whitespace-nowrap">
         <span className="text-ink-muted">SIM</span>
         <span className="font-medium text-ink">{formatMoney(paper.equity)}</span>
         <span className={cn('font-medium', netPnl >= 0 ? 'text-bull-bright' : 'text-bear-bright')}>
           {formatSignedMoney(netPnl)}
         </span>
+        <HeaderTooltip text={`Source: ${sourceLabel}`} placement="top" align="center" />
       </div>
 
-      <button
-        type="button"
-        title="Import CSV OHLCV for offline Replay"
+      <ReplayTipButton
+        tip="Import CSV OHLCV for offline Replay"
         onClick={() => fileRef.current?.click()}
         className="flex h-[24px] w-[24px] items-center justify-center rounded-full text-ink-muted hover:bg-hover hover:text-ink cursor-pointer"
       >
         <Upload className="h-3 w-3" />
-      </button>
+      </ReplayTipButton>
 
-      <button
-        type="button"
-        title="Reset simulated paper account"
+      <ReplayTipButton
+        tip="Reset simulated paper account"
         onClick={resetPaperAccount}
         className="flex h-[24px] w-[24px] items-center justify-center rounded-full text-ink-muted hover:bg-hover hover:text-ink cursor-pointer"
       >
         <RotateCcw className="h-3 w-3" />
-      </button>
+      </ReplayTipButton>
 
-      <button
-        type="button"
-        title="Exit Bar Replay"
-        aria-label="Exit Bar Replay"
+      <ReplayTipButton
+        tip="Exit Bar Replay"
+        tone="bear"
         onClick={exitReplay}
         className="flex h-[24px] w-[24px] items-center justify-center rounded-full text-ink-muted hover:bg-bear/20 hover:text-bear-bright cursor-pointer"
       >
         <X className="h-3.5 w-3.5" />
+      </ReplayTipButton>
+    </div>
+  );
+}
+
+function ReplayTipButton({
+  tip, disabled, onClick, className, tone = 'default', children,
+}: {
+  tip: string; disabled?: boolean; onClick: () => void; className: string; tone?: 'default' | 'bear'; children: React.ReactNode;
+}) {
+  return (
+    <div className="group/tip relative">
+      <button type="button" disabled={disabled} aria-label={tip} onClick={onClick} className={className}>
+        {children}
       </button>
+      {!disabled && <HeaderTooltip text={tip} placement="top" align="center" tone={tone} />}
     </div>
   );
 }
