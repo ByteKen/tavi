@@ -212,7 +212,7 @@ export function useChartScripts({
       if (useScriptStore.getState().scripts.some((s) => s.enabled) || hadBarColorRef.current) evaluateAndRender(ds.bars);
     });
     const unsubReplay = useReplayStore.subscribe((st, prev) => {
-      if (st.status === prev.status && st.cursorIndex === prev.cursorIndex && st.sourceBars === prev.sourceBars) return;
+      if (st.status === prev.status && st.cursorIndex === prev.cursorIndex && st.sourceBars === prev.sourceBars && st.formingBar === prev.formingBar && st.timeframe === prev.timeframe) return;
       if (useScriptStore.getState().scripts.some((s) => s.enabled) || hadBarColorRef.current) evaluateAndRender(readBars());
     });
 

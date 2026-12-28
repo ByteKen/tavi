@@ -20,6 +20,8 @@ export function useTicketQuote({
 }: UseTicketQuoteParams): { bid: number; ask: number; replayActive: boolean } {
   const replayActive = useReplayStore((s) => s.status === 'active' && s.symbol === symbol);
   const replayCursor = useReplayStore((s) => s.cursorIndex);
+  const replayFormingBar = useReplayStore((s) => s.formingBar);
+  const replayTimeframe = useReplayStore((s) => s.timeframe);
   const replaySpread = useReplayStore((s) => s.config.spreadPips);
   const seededSymbolRef = useRef<string | null>(null);
   const lastSnapMsRef = useRef(0);
@@ -84,7 +86,7 @@ export function useTicketQuote({
         setQuoteSnap({ bid: quote.bid, ask: quote.ask });
       }
     });
-  }, [symbol, spec.precision, replayActive, replayCursor, replaySpread, buyPriceRef, sellPriceRef]);
+  }, [symbol, spec.precision, replayActive, replayCursor, replayFormingBar, replayTimeframe, replaySpread, buyPriceRef, sellPriceRef]);
 
   return { bid: quoteSnap.bid, ask: quoteSnap.ask, replayActive };
 }

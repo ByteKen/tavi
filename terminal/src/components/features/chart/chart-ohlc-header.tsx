@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { SymbolIcon } from '@/components/shared/symbol-icon';
 import { getSymbolSpec } from '@/constants/symbols';
+import { getCurrentReplayBar } from '@/lib/backtest/replay-timeframe-utils';
 import { tickBus } from '@/lib/market/tick-bus';
 import { formatPrice, formatSignedPct } from '@/lib/risk/risk-utils';
 import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
@@ -34,6 +35,7 @@ export function ChartOhlcHeader({ onHoverBinder }: ChartOhlcHeaderProps) {
   const replaySourceLabel = useReplayStore((s) => s.sourceLabel);
   const replayCursor = useReplayStore((s) => s.cursorIndex);
   const replayBars = useReplayStore((s) => s.sourceBars);
+  const replayFormingBar = useReplayStore((s) => s.formingBar);
   const replayActive = replayStatus === 'active' && replayBars.length > 0;
 
   const openRef = useRef<HTMLSpanElement>(null);
@@ -77,8 +79,9 @@ export function ChartOhlcHeader({ onHoverBinder }: ChartOhlcHeaderProps) {
       } else {
         isHoveringRef.current = false;
         const st = useReplayStore.getState();
-        if (st.status === 'active' && st.sourceBars[st.cursorIndex]) {
-          writeOhlc(st.sourceBars[st.cursorIndex]);
+        const curReplayBar = st.status === 'active' ? getCurrentReplayBar(st.sourceBars, st.cursorIndex, st.formingBar) : null;
+        if (curReplayBar) {
+          writeOhlc(curReplayBar);
         } else {
           const latest = tickBus.getLatest(symbol);
           if (latest) writeOhlc(latest.bar);
@@ -88,10 +91,11 @@ export function ChartOhlcHeader({ onHoverBinder }: ChartOhlcHeaderProps) {
   });
 
   useEffect(() => {
-    if (replayActive && !isHoveringRef.current && replayBars[replayCursor]) {
-      writeOhlc(replayBars[replayCursor]);
+    const bar = replayActive ? getCurrentReplayBar(replayBars, replayCursor, replayFormingBar) : null;
+    if (bar && !isHoveringRef.current) {
+      writeOhlc(bar);
     }
-  }, [replayActive, replayCursor, replayBars, spec.precision, appearance.bullBody, appearance.bearBody]);
+  }, [replayActive, replayCursor, replayBars, replayFormingBar, spec.precision, appearance.bullBody, appearance.bearBody]);
 
   useEffect(() => {
     const clear = () => {

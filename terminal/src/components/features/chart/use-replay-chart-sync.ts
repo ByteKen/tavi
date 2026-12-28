@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { getSymbolSpec } from '@/constants/symbols';
-import { getMarketDataset } from '@/hooks/use-market-stream';
+import { getMarketDataset, loadMoreMarketHistory, subscribeMarketDataset } from '@/hooks/use-market-stream';
+import { getVisibleReplayBars } from '@/lib/backtest/replay-timeframe-utils';
 import { futureBarCount } from '@/lib/market/chart-time-utils';
 import { timeframeSeconds } from '@/lib/market/market-series-utils';
 import { useIndicatorSettingsStore } from '@/stores/indicator-settings-state';
@@ -32,12 +33,14 @@ interface UseReplayChartSyncParams {
   setHasBars: (v: boolean) => void;
 }
 
+const MAX_BACKFILL_PAGES = 4;
+
 function replaySig(): string {
   const st = useReplayStore.getState();
-  return `${st.status}:${st.cursorIndex}:${st.sourceBars.length}`;
+  return `${st.status}:${st.timeframe}:${st.cursorIndex}:${st.formingBar?.close ?? 'f'}:${st.sourceBars.length}`;
 }
 
-/** Syncs Bar Replay state onto the chart while keeping the user's exact viewport locked across cuts & steps. */
+/** Syncs Bar Replay state onto the chart while preserving sessions seamlessly across timeframe switches. */
 export function useReplayChartSync(params: UseReplayChartSyncParams): void {
   const { chart, candleSeries, primitive, symbol, timeframe, setHasBars } = params;
   const pRef = useRef(params);
@@ -46,13 +49,45 @@ export function useReplayChartSync(params: UseReplayChartSyncParams): void {
 
   useEffect(() => {
     const key = `${symbol}:${timeframe}`;
-    if (prevSymTfRef.current !== key) {
-      prevSymTfRef.current = key;
-      const st = useReplayStore.getState();
-      if (st.status !== 'idle' && (st.symbol !== symbol || st.timeframe !== timeframe)) {
-        st.exitReplay();
+    if (prevSymTfRef.current === key) return;
+    prevSymTfRef.current = key;
+    const st = useReplayStore.getState();
+    if (st.status === 'idle') return;
+    if (st.symbol !== symbol) { st.exitReplay(); return; }
+    if (st.timeframe === timeframe) return;
+    if (st.switchTimeframe(timeframe, getMarketDataset(symbol, timeframe).bars) !== 'pending') return;
+
+    let cancelled = false;
+    let backfilling = false;
+    let pages = 0;
+
+    const tryComplete = () => {
+      if (cancelled) return;
+      const cur = useReplayStore.getState();
+      if (cur.status !== 'active' || cur.symbol !== symbol || cur.timeframe === timeframe) return;
+      const bars = getMarketDataset(symbol, timeframe).bars;
+      if (cur.switchTimeframe(timeframe, bars) === 'switched') return;
+      if (bars.length < 2 || backfilling) return;
+      if (pages >= MAX_BACKFILL_PAGES) {
+        cur.setReplayNotice(`${timeframe} history does not reach back to the replay cut. Switch back to ${cur.timeframe} or pick a later bar.`);
+        return;
       }
-    }
+      backfilling = true;
+      pages += 1;
+      void loadMoreMarketHistory(symbol, timeframe).then((added) => {
+        backfilling = false;
+        if (cancelled) return;
+        const latest = useReplayStore.getState();
+        if (latest.status !== 'active' || latest.symbol !== symbol || latest.timeframe === timeframe) return;
+        if (latest.switchTimeframe(timeframe, getMarketDataset(symbol, timeframe).bars) === 'switched') return;
+        if (added > 0 && pages < MAX_BACKFILL_PAGES) tryComplete();
+        else latest.setReplayNotice(`${timeframe} history does not reach back to the replay cut. Switch back to ${latest.timeframe} or pick a later bar.`);
+      });
+    };
+
+    const unsubDs = subscribeMarketDataset(symbol, timeframe, tryComplete);
+    tryComplete();
+    return () => { cancelled = true; unsubDs(); };
   }, [symbol, timeframe]);
 
   useEffect(() => {
@@ -72,36 +107,24 @@ export function useReplayChartSync(params: UseReplayChartSyncParams): void {
     const captureCurrentViewport = () => {
       try {
         const lr = ts.getVisibleLogicalRange();
-        if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
-          stableLogical = { from: lr.from, to: lr.to };
-        }
+        if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) stableLogical = { from: lr.from, to: lr.to };
         stablePrice = ps.options().autoScale === false ? ps.getVisibleRange() : null;
-      } catch {
-        // Chart not ready
-      }
+      } catch { /* Chart not ready */ }
     };
     captureCurrentViewport();
 
-    // Track user pans/zooms only while replay state is quiescent (immune to indicator/script subscriber order)
     const onLogicalChange = (range: { from: number; to: number } | null) => {
       if (syncingViewport || replaySig() !== knownSig || !range) return;
-      if (Number.isFinite(range.from) && Number.isFinite(range.to)) {
-        stableLogical = { from: range.from, to: range.to };
-      }
-      try {
-        stablePrice = ps.options().autoScale === false ? ps.getVisibleRange() : null;
-      } catch { /* disposed */ }
+      if (Number.isFinite(range.from) && Number.isFinite(range.to)) stableLogical = { from: range.from, to: range.to };
+      try { stablePrice = ps.options().autoScale === false ? ps.getVisibleRange() : null; } catch { /* disposed */ }
     };
     ts.subscribeVisibleLogicalRangeChange(onLogicalChange);
 
     const scheduleViewportLock = (mode: ReplayViewportMode, cursorIndex: number, prevCursorIndex: number) => {
-      const prevRange = stableLogical;
+      const target = computeReplayViewportRange({ mode, cursorIndex, prevCursorIndex, prevRange: stableLogical });
       const prevPrice = stablePrice;
-      const target = computeReplayViewportRange({ mode, cursorIndex, prevCursorIndex, prevRange });
       const epoch = ++syncEpoch;
       syncingViewport = true;
-
-      // Run after all synchronous Zustand subscribers (candles, volume, EMA/VWAP, Pine scripts) finish setData()
       queueMicrotask(() => {
         if (disposed || epoch !== syncEpoch) return;
         try {
@@ -111,18 +134,12 @@ export function useReplayChartSync(params: UseReplayChartSyncParams): void {
         stableLogical = target;
         knownSig = replaySig();
         syncingViewport = false;
-        requestAnimationFrame(() => {
-          if (!disposed) primitive.requestRedraw();
-        });
+        requestAnimationFrame(() => { if (!disposed) primitive.requestRedraw(); });
       });
     };
 
     const paintFullBars = (
-      bars: Bar[],
-      withFutureTail: boolean,
-      mode: ReplayViewportMode,
-      cursorIndex: number,
-      prevCursorIndex: number,
+      bars: Bar[], withFutureTail: boolean, mode: ReplayViewportMode, cursorIndex: number, prevCursorIndex: number,
     ) => {
       const p = pRef.current;
       const map = new Map<number, { vol: number; prev?: number }>();
@@ -134,7 +151,6 @@ export function useReplayChartSync(params: UseReplayChartSyncParams): void {
       p.lastBarTimeRef.current = last?.time ?? 0;
 
       candleSeries.setData(bars.map((b) => ({ time: b.time as UTCTimestamp, open: b.open, high: b.high, low: b.low, close: b.close })));
-      // Keep future whitespace empty during Replay so weekend gaps never inject blank bars or shift baseIndex
       p.lastFutureTimeRef.current = withFutureTail
         ? setFutureWhitespaceTail(p.futureSeriesRef.current, last?.time ?? 0, stepSec, fCount)
         : setFutureWhitespaceTail(p.futureSeriesRef.current, 0, stepSec, 0);
@@ -145,8 +161,7 @@ export function useReplayChartSync(params: UseReplayChartSyncParams): void {
       );
       p.volumeLabelRef.current?.setReadout(last ? last.volume : null, last ? isVolumeRising(last.volume, prevVol) : true);
       primitive.updateState({
-        spec: getSymbolSpec(symbol),
-        stepSec,
+        spec: getSymbolSpec(symbol), stepSec,
         getBars: () => getEffectiveChartBars(symbol, timeframe, getMarketDataset(symbol, timeframe).bars),
       });
       setHasBars(bars.length > 0);
@@ -154,18 +169,23 @@ export function useReplayChartSync(params: UseReplayChartSyncParams): void {
       else knownSig = replaySig();
     };
 
+    // If a timeframe switch completed synchronously in Effect #1 before subscribe attached, sync viewport & whitespace now.
+    const cur = useReplayStore.getState();
+    if (cur.status === 'active' && cur.symbol === symbol && cur.timeframe === timeframe && cur.sourceBars.length > 0) {
+      paintFullBars(getVisibleReplayBars(cur.sourceBars, cur.cursorIndex, cur.formingBar), false, 'launch', cur.cursorIndex, cur.cursorIndex);
+    }
+
     const unsub = useReplayStore.subscribe((st, prev) => {
       const sameCtx = st.symbol === symbol && st.timeframe === timeframe;
       const p = pRef.current;
 
       if (st.status === 'active' && sameCtx && st.sourceBars.length > 0) {
-        const isStep =
-          prev.status === 'active' &&
-          st.lastAction === 'step-forward' &&
-          st.cursorIndex === prev.cursorIndex + 1 &&
-          st.sourceBars === prev.sourceBars;
+        const isAdvanceStep =
+          prev.status === 'active' && prev.timeframe === timeframe && st.lastAction === 'step-forward' && st.sourceBars === prev.sourceBars &&
+          ((st.cursorIndex === prev.cursorIndex + 1 && !st.formingBar) ||
+            (st.cursorIndex === prev.cursorIndex && prev.formingBar !== null && st.formingBar === null));
 
-        if (isStep) {
+        if (isAdvanceStep) {
           const b = st.sourceBars[st.cursorIndex];
           const prevVol = st.sourceBars[st.cursorIndex - 1]?.volume;
           p.lastBarTimeRef.current = b.time;
@@ -173,29 +193,20 @@ export function useReplayChartSync(params: UseReplayChartSyncParams): void {
           p.latestVolRef.current = { vol: b.volume, prev: prevVol };
           candleSeries.update({ time: b.time as UTCTimestamp, open: b.open, high: b.high, low: b.low, close: b.close });
           const vc = useIndicatorSettingsStore.getState().volume;
-          p.volumeSeriesRef.current?.update({
-            time: b.time as UTCTimestamp,
-            value: b.volume,
-            color: mt5VolumeBarColor(b.volume, prevVol, vc.upColor, vc.downColor),
-          });
+          p.volumeSeriesRef.current?.update({ time: b.time as UTCTimestamp, value: b.volume, color: mt5VolumeBarColor(b.volume, prevVol, vc.upColor, vc.downColor) });
           if (!p.hoveringRef.current) p.volumeLabelRef.current?.setReadout(b.volume, isVolumeRising(b.volume, prevVol));
           scheduleViewportLock('step-forward', st.cursorIndex, prev.cursorIndex);
           return;
         }
 
-        if (st.cursorIndex !== prev.cursorIndex || st.status !== prev.status || st.sourceBars !== prev.sourceBars) {
+        if (st.cursorIndex !== prev.cursorIndex || st.status !== prev.status || st.sourceBars !== prev.sourceBars || st.formingBar !== prev.formingBar || st.timeframe !== prev.timeframe) {
           const mode: ReplayViewportMode =
-            prev.status === 'picking' && st.lastAction === 'init'
-              ? 'pick-cut'
-              : prev.status === 'picking'
-                ? 'restore-full'
-                : st.lastAction === 'init' || st.sourceBars !== prev.sourceBars
-                  ? 'launch'
-                  : 'seek';
-          paintFullBars(st.sourceBars.slice(0, st.cursorIndex + 1), false, mode, st.cursorIndex, prev.cursorIndex);
+            prev.status === 'picking' && st.lastAction === 'init' ? 'pick-cut'
+              : prev.status === 'picking' ? 'restore-full'
+                : st.lastAction === 'init' || st.sourceBars !== prev.sourceBars || st.timeframe !== prev.timeframe ? 'launch' : 'seek';
+          paintFullBars(getVisibleReplayBars(st.sourceBars, st.cursorIndex, st.formingBar), false, mode, st.cursorIndex, prev.cursorIndex);
         }
       } else if (prev.status === 'active' && st.status === 'picking' && sameCtx && st.sourceBars.length > 0) {
-        // Re-opening scissors while active: reveal full dataset in place so user can re-cut earlier or later
         paintFullBars(st.sourceBars, false, 'restore-full', st.cursorIndex, prev.cursorIndex);
       } else if ((prev.status === 'active' || prev.status === 'picking') && st.status === 'idle') {
         const liveBars = getMarketDataset(symbol, timeframe).bars;

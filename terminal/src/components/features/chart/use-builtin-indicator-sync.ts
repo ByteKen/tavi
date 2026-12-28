@@ -80,7 +80,13 @@ export function useBuiltinIndicatorSync({
       recompute(ds.bars);
     });
     const unsubReplay = useReplayStore.subscribe((st, prev) => {
-      if (st.status !== prev.status || st.cursorIndex !== prev.cursorIndex || st.sourceBars !== prev.sourceBars) {
+      if (
+        st.status !== prev.status ||
+        st.cursorIndex !== prev.cursorIndex ||
+        st.sourceBars !== prev.sourceBars ||
+        st.formingBar !== prev.formingBar ||
+        st.timeframe !== prev.timeframe
+      ) {
         recompute(readBars());
       }
     });

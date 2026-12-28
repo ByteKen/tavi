@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowRight, Loader2, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { extractErrorMessage, mt5Client } from '@/lib/bridge/mt5-client';
+import { getCurrentReplayBar } from '@/lib/backtest/replay-timeframe-utils';
 import { tickBus } from '@/lib/market/tick-bus';
 import { calculatePositionPnl, formatPrice, formatSignedMoney } from '@/lib/risk/risk-utils';
 import { cn } from '@/lib/utils';
@@ -24,6 +25,7 @@ export function PositionChartBarView({ position, spec, chart }: PositionChartBar
   const paperMode = useIsPaperMode();
   const replayCursor = useReplayStore((s) => s.cursorIndex);
   const replaySourceBars = useReplayStore((s) => s.sourceBars);
+  const replayFormingBar = useReplayStore((s) => s.formingBar);
   const replaySpread = useReplayStore((s) => s.config.spreadPips);
   const closing = useWorkspaceStore((s) => s.closingPositionIds.includes(position.id));
   const closePosition = useWorkspaceStore((s) => s.closePosition);
@@ -48,7 +50,7 @@ export function PositionChartBarView({ position, spec, chart }: PositionChartBar
   useEffect(() => {
     setConfirmClose(false);
     if (replayActive) {
-      const bar = replaySourceBars[replayCursor];
+      const bar = getCurrentReplayBar(replaySourceBars, replayCursor, replayFormingBar);
       if (bar) {
         const half = (replaySpread * spec.pipSize) / 2;
         setQuote({ bid: bar.close - half, ask: bar.close + half });
@@ -56,7 +58,7 @@ export function PositionChartBarView({ position, spec, chart }: PositionChartBar
       return;
     }
     return tickBus.subscribe(position.symbol, (q) => setQuote({ bid: q.bid, ask: q.ask }));
-  }, [position.id, position.symbol, replayActive, replayCursor, replaySourceBars, replaySpread, spec.pipSize]);
+  }, [position.id, position.symbol, replayActive, replayCursor, replaySourceBars, replayFormingBar, replaySpread, spec.pipSize]);
 
   useEffect(() => {
     if (!confirmClose) return;
