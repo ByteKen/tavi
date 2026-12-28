@@ -127,3 +127,12 @@ html[data-theme="light"] .ai-plan-beam {
     rgba(19, 23, 34, 0.1) 360deg
   );
 }
+html[data-theme="light"] :not([data-keep-dark="true"] *)[class*="text-[#e2c48c]"] {
+  color: #8a6116 !important;
+}
+html[data-theme="light"] :not([data-keep-dark="true"] *)[class*="border-[#e2c48c]"] {
+  border-color: rgba(138, 97, 22, 0.32) !important;
+}
+html[data-theme="light"] :not([data-keep-dark="true"] *)[class*="bg-[#e2c48c]"] {
+  background-color: rgba(180, 130, 35, 0.12) !important;
+}

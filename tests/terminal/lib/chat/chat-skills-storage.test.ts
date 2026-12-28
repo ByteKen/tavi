@@ -79,7 +79,14 @@ describe('chat-skills-storage', () => {
     saveAgentSkills([custom, ...defaults]);
     const reloaded = loadAgentSkills();
     expect(reloaded[0].slug).toBe('ny-sweep');
-    expect(filterAgentSkills(reloaded, 'sweep').map((s) => s.slug)).toEqual(['ny-sweep']);
+    expect(filterAgentSkills(reloaded, 'stop hunts').map((s) => s.slug)).toEqual(['ny-sweep']);
     expect(filterAgentSkills(reloaded, 'repaint').map((s) => s.slug)).toEqual(['pine-v5']);
+    expect(filterAgentSkills(reloaded, 'mtf').map((s) => s.slug)).toEqual(['mtf']);
+    expect(filterAgentSkills(reloaded, 'tilt').map((s) => s.slug)).toEqual(['journal-review']);
+    expect(filterAgentSkills(reloaded, 'divergence').map((s) => s.slug)).toEqual(['smt']);
+    expect(filterAgentSkills(reloaded, 'value area').map((s) => s.slug)).toEqual(['volume-profile']);
+    expect(filterAgentSkills(reloaded, 'markup').map((s) => s.slug)).toEqual(['plot-plan']);
+    const slugs = new Set(BUILTIN_AGENT_SKILLS.map((s) => s.slug));
+    expect(slugs.size).toBe(BUILTIN_AGENT_SKILLS.length);
   });
 });

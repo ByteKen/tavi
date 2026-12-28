@@ -49,7 +49,7 @@ export function ChatSlashMenu({
         >
           <div className="flex items-center justify-between border-b border-white/[0.07] px-3 py-1.5">
             <span className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.05em] text-ink-muted">
-              <Sparkles className="h-3 w-3 text-sky-300" />
+              <Sparkles className="h-3 w-3 text-[#e2c48c]" />
               <span>Agent Skills</span>
               {query && <span className="font-num lowercase text-ink-secondary">/{query}</span>}
             </span>
@@ -84,7 +84,7 @@ export function ChatSlashMenu({
                       className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left focus-visible:outline-none cursor-pointer"
                     >
                       <span className="flex w-full items-center gap-1.5">
-                        <span className="rounded-[4px] border border-sky-400/25 bg-sky-400/10 px-1.5 py-0.2 font-num text-[10px] font-medium text-sky-200">
+                        <span className="rounded-[4px] border border-[#e2c48c]/28 bg-[#e2c48c]/10 px-1.5 py-0.2 font-num text-[10px] font-medium text-[#e2c48c]">
                           /{skill.slug}
                         </span>
                         <span className="truncate text-[12px] font-medium text-ink">
@@ -103,7 +103,6 @@ export function ChatSlashMenu({
 
                     <button
                       type="button"
-                      title={`Edit ${skill.name}`}
                       aria-label={`Edit ${skill.name}`}
                       onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); onEditSkill(skill); }}
                       className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-ink-muted opacity-0 transition-opacity hover:bg-white/[0.08] hover:text-white group-hover/sk:opacity-100 focus-visible:opacity-100 cursor-pointer"
@@ -123,7 +122,7 @@ export function ChatSlashMenu({
             <button
               type="button"
               onMouseDown={(e) => { e.preventDefault(); onManageSkills(); }}
-              className="inline-flex items-center gap-1 rounded-[5px] px-2 py-0.5 text-[11px] font-medium text-sky-300 hover:bg-sky-400/10 hover:text-sky-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/45 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-[5px] px-2 py-0.5 text-[11px] font-medium text-[#e2c48c] hover:bg-[#e2c48c]/10 hover:text-[#edd6a8] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/45 cursor-pointer"
             >
               <Plus className="h-3 w-3" />
               <span>New / Manage</span>

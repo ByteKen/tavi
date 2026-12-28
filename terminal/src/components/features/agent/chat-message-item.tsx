@@ -133,7 +133,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
           {(message.hasChartPng || message.symbol || (message.attachedSkills?.length ?? 0) > 0) && (
             <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1.5 font-num text-[10px] text-ink-muted">
               {message.attachedSkills?.map((slug) => (
-                <span key={slug} className="rounded-[4px] border border-sky-400/25 bg-sky-400/10 px-1.5 py-0.25 text-sky-200">
+                <span key={slug} className="rounded-[4px] border border-[#e2c48c]/28 bg-[#e2c48c]/10 px-1.5 py-0.25 text-[#e2c48c]">
                   /{slug}
                 </span>
               ))}

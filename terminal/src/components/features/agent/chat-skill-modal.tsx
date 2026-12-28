@@ -96,11 +96,11 @@ export function ChatSkillModal({ open, initialSkill, onClose }: ChatSkillModalPr
       <div className="flex max-h-[84vh] w-full max-w-[680px] flex-col overflow-hidden rounded-[12px] border border-line bg-surface shadow-[0_24px_64px_rgba(0,0,0,0.68)]">
         <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-sky-300" />
+            <Sparkles className="h-4 w-4 text-[#e2c48c]" />
             <div>
               <h3 className="m-0 text-[13.5px] font-semibold text-white">Agent Skills</h3>
               <p className="m-0 text-[11px] text-ink-muted">
-                Opt-in workflows attached via <span className="font-num text-ink">/</span> — never forced unless attached.
+                Opt-in workflows attached via <span className="font-num text-ink">/</span>, never forced unless attached.
               </p>
             </div>
           </div>
@@ -150,7 +150,7 @@ export function ChatSkillModal({ open, initialSkill, onClose }: ChatSkillModalPr
                     className="min-w-0 flex-1 text-left focus-visible:outline-none cursor-pointer"
                   >
                     <div className="truncate text-[11.5px] font-medium text-ink">{sk.name}</div>
-                    <div className="truncate font-num text-[10px] text-sky-300/85">/{sk.slug}</div>
+                    <div className="truncate font-num text-[10px] text-[#e2c48c]/85">/{sk.slug}</div>
                   </button>
                   <button
                     type="button"
@@ -194,7 +194,7 @@ export function ChatSkillModal({ open, initialSkill, onClose }: ChatSkillModalPr
                   <input
                     type="text" value={slug} maxLength={32} placeholder="ict-sweep"
                     onChange={(e) => { setSlugTouched(true); setSlug(e.target.value.replace(/^\/+/, '')); }}
-                    className="min-w-0 flex-1 bg-transparent pl-0.5 font-num text-[12px] text-sky-200 placeholder:text-ink-muted outline-none"
+                    className="min-w-0 flex-1 bg-transparent pl-0.5 font-num text-[12px] text-[#e2c48c] placeholder:text-ink-muted outline-none"
                   />
                 </div>
               </label>
