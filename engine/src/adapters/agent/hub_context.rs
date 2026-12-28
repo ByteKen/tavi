@@ -224,4 +224,10 @@ impl AgentHub {
             .and_then(|g| g.mtf.get_bars(symbol, timeframe).last().map(|b| b.time))
             .unwrap_or(0)
     }
+
+    pub fn clear_mtf_cache(&self) {
+        if let Ok(mut g) = self.inner.lock() {
+            g.mtf = Default::default();
+        }
+    }
 }

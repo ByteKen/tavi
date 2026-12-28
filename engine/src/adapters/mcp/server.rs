@@ -1,7 +1,9 @@
 use std::sync::Arc;
+use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
 use crate::adapters::agent::hub::AgentHub;
+use crate::adapters::data_api::mtf_source::{MtfApiSource, MtfWarmMode};
 use crate::adapters::mcp::http::{
     is_allowed_host, is_allowed_origin, read_http_request, write_http,
 };
@@ -9,6 +11,7 @@ use crate::adapters::mcp::tools::{handle_tool_call, tool_definitions};
 use crate::adapters::mt5::bridge::Mt5BridgeServer;
 use crate::adapters::mtf_cache::ensure_mtf_warm;
 use crate::domain::context_v2::{ContextSchemaVersion, HTF_TIMEFRAMES};
+use crate::domain::market::Bar;
 use crate::domain::structure::DEFAULT_MCP_ADDR;
 use crate::ports::repository::WorkspaceRepositoryPort;
 use crate::use_cases::chat::agent_prompts::{get_mcp_prompt, mcp_prompt_definitions, MCP_SERVER_INSTRUCTIONS};
@@ -20,6 +23,35 @@ pub struct McpDeps {
     pub hub: Arc<AgentHub>,
     pub bridge: Arc<Mt5BridgeServer>,
     pub repo: Arc<dyn WorkspaceRepositoryPort>,
+    pub api_source: Option<Arc<MtfApiSource>>,
+}
+
+impl McpDeps {
+    pub fn effective_connection(&self, symbol: &str) -> (bool, f64) {
+        if let Some(ref src) = self.api_source {
+            return src.effective_connection(&self.bridge, &self.hub, symbol);
+        }
+        let st = self.bridge.stats();
+        (st.connected, st.rtt_ms)
+    }
+
+    pub async fn warm_timeframes(&self, symbol: &str, targets: &[&str], mode: MtfWarmMode) {
+        if let Some(ref src) = self.api_source {
+            src.warm_targets(&self.hub, &self.bridge, symbol, targets, mode).await;
+        } else {
+            ensure_mtf_warm(&self.hub, &self.bridge, symbol, targets).await;
+        }
+    }
+
+    pub async fn fetch_tool_bars(
+        &self, symbol: &str, timeframe: &str, count: u32, timeout: Duration, mode: MtfWarmMode,
+    ) -> Vec<Bar> {
+        if let Some(ref src) = self.api_source {
+            return src.fetch_bars(&self.bridge, symbol, timeframe, count, timeout, mode).await;
+        }
+        if !self.bridge.is_connected() { return Vec::new(); }
+        self.bridge.request_history(symbol.to_string(), timeframe.to_string(), count, None, timeout).await.unwrap_or_default()
+    }
 }
 
 fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
@@ -42,13 +74,13 @@ pub async fn build_warm_context_json(
     if version == ContextSchemaVersion::V2 {
         targets.extend_from_slice(&HTF_TIMEFRAMES);
     }
-    ensure_mtf_warm(&deps.hub, &deps.bridge, &eff_sym, &targets).await;
+    deps.warm_timeframes(&eff_sym, &targets, MtfWarmMode::OnDemand).await;
 
     let drawings = deps.repo.load_drawings().unwrap_or_default();
-    let stats = deps.bridge.stats();
+    let (connected, rtt_ms) = deps.effective_connection(&eff_sym);
     let digits = deps.bridge.symbol_digits(&eff_sym);
     let snap = deps.hub.build_context_json(
-        stats.connected, stats.rtt_ms, &drawings,
+        connected, rtt_ms, &drawings,
         Some(&eff_sym), Some(eff_tf), feeds, Some(version), digits,
     );
     (snap, version)
@@ -121,7 +153,9 @@ async fn handle_http_conn(mut stream: TcpStream, deps: Arc<McpDeps>) {
         ("OPTIONS", _) | ("DELETE", "/mcp" | "/") => write_http(&mut stream, "204 No Content", "application/json", "", cors_origin, "").await,
         ("HEAD", "/mcp" | "/" | "/health") => write_http(&mut stream, "200 OK", "application/json", "", cors_origin, "").await,
         ("GET", "/health") => {
-            let body = json!({ "status": "ok", "server": "tavi-mcp", "version": "2.0.0", "mt5Connected": deps.bridge.is_connected(), "executionMode": "READ_ONLY_GHOST_ONLY" }).to_string();
+            let (active_sym, _) = deps.hub.active_stream();
+            let (feed_connected, _) = deps.effective_connection(&active_sym);
+            let body = json!({ "status": "ok", "server": "tavi-mcp", "version": "2.0.0", "mt5Connected": deps.bridge.is_connected(), "feedConnected": feed_connected, "executionMode": "READ_ONLY_GHOST_ONLY" }).to_string();
             write_http(&mut stream, "200 OK", "application/json", "", cors_origin, &body).await;
         }
         ("GET", "/context") => {

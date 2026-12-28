@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, State};
+use crate::adapters::data_api::mtf_source::MtfApiSource;
 use crate::adapters::llm::config_store::{
     build_settings_response, delete_provider_api_key, load_ai_config, load_provider_api_key,
     save_ai_config, save_provider_api_key,
@@ -129,6 +130,7 @@ pub async fn test_ai_connection(
 pub async fn send_ai_chat_message(
     app: AppHandle,
     state: State<'_, AppState>,
+    api_source: State<'_, Arc<MtfApiSource>>,
     chat_rt: State<'_, ChatRuntimeState>,
     loop_rt: State<'_, BacktestLoopRuntimeState>,
     request: ChatSendRequest,
@@ -160,6 +162,7 @@ pub async fn send_ai_chat_message(
         hub: Arc::clone(&state.agent_hub),
         bridge: Arc::clone(&state.bridge),
         repo: Arc::clone(&state.repo),
+        api_source: Some(Arc::clone(&api_source)),
     });
 
     tauri::async_runtime::spawn(async move {

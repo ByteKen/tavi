@@ -136,7 +136,7 @@ pub async fn backtest_sync_mt5_history(
         s.symbol = symbol.clone();
         (DataSourceKind::TwelveData, existing_key, s)
     } else {
-        let (head, res_kind) = fetch_active_source_history(&state, &data_rt.0, &symbol, &wire_tf, 5_000, None, Some(&app)).await?;
+        let (head, res_kind) = fetch_active_source_history(&state, &data_rt.0, &symbol, &wire_tf, 5_000, None).await?;
         let key = warehouse_symbol_key(res_kind, &symbol);
         let (wh, s_init, t_init) = (Arc::clone(&warehouse.0), key.clone(), wire_tf.clone());
         let mut s = tokio::task::spawn_blocking(move || wh.upsert_bars(&s_init, &t_init, &head))
@@ -155,7 +155,7 @@ pub async fn backtest_sync_mt5_history(
         if hit_target && (target_from_time.is_none() || hit_from) { break; }
         if target_from_time.is_some() && hit_from && stats.bar_count >= 500 { break; }
         let Some(cursor) = before else { break };
-        let Ok((chunk, _)) = fetch_active_source_history(&state, &data_rt.0, &symbol, &wire_tf, 5_000, Some(cursor), Some(&app)).await else { break };
+        let Ok((chunk, _)) = fetch_active_source_history(&state, &data_rt.0, &symbol, &wire_tf, 5_000, Some(cursor)).await else { break };
         let older_only: Vec<Bar> = chunk.into_iter().filter(|b| b.time < cursor).collect();
         if older_only.is_empty() { break; }
         let prev_count = stats.bar_count;

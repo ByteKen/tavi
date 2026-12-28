@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::AppHandle;
 use crate::adapters::data_api::{
     alpaca, binance, coinbase, oanda, okx, poller::DataApiRuntime, store::load_data_source_key, twelvedata,
 };
+use crate::adapters::mt5::bridge::Mt5BridgeServer;
 use crate::domain::data_source::{DataSourceConfig, DataSourceKind, DataTickPayload};
 use crate::domain::data_source::router::{
     crypto_failover_chain, parse_api_prefixed_symbol, resolve_provider_for_symbol,
@@ -33,21 +33,35 @@ pub async fn compute_availability(creds: &Arc<dyn CredentialStorePort>) -> Provi
     ProviderAvailability { oanda_configured: oanda, alpaca_configured: alpaca, twelvedata_configured: td }
 }
 
-pub async fn resolve_route_for_app(state: &AppState, data_rt: &DataApiRuntime, symbol: &str) -> ResolvedRoute {
+pub async fn resolve_route_with_creds(
+    creds: &Arc<dyn CredentialStorePort>, data_rt: &DataApiRuntime, symbol: &str,
+) -> ResolvedRoute {
     let cfg = data_rt.config();
     if cfg.active_source == DataSourceKind::Mt5 {
         return resolve_provider_for_symbol(symbol, &cfg, &ProviderAvailability::default());
     }
-    let avail = compute_availability(&state.credentials).await;
+    let avail = compute_availability(creds).await;
     resolve_provider_for_symbol(symbol, &cfg, &avail)
+}
+
+pub async fn resolve_route_for_app(state: &AppState, data_rt: &DataApiRuntime, symbol: &str) -> ResolvedRoute {
+    resolve_route_with_creds(&state.credentials, data_rt, symbol).await
 }
 
 pub async fn fetch_routed_history(
     state: &AppState, data_rt: &DataApiRuntime, symbol: &str, timeframe: &str,
-    count: u32, before_time: Option<i64>, app: Option<&AppHandle>,
+    count: u32, before_time: Option<i64>,
+) -> Result<(Vec<Bar>, DataSourceKind), ApiError> {
+    fetch_routed_history_parts(&state.bridge, &state.credentials, data_rt, symbol, timeframe, count, before_time).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_routed_history_parts(
+    bridge: &Mt5BridgeServer, creds: &Arc<dyn CredentialStorePort>, data_rt: &DataApiRuntime,
+    symbol: &str, timeframe: &str, count: u32, before_time: Option<i64>,
 ) -> Result<(Vec<Bar>, DataSourceKind), ApiError> {
     let cfg = data_rt.config();
-    let route = resolve_route_for_app(state, data_rt, symbol).await;
+    let route = resolve_route_with_creds(creds, data_rt, symbol).await;
     let raw = &route.raw_symbol;
     let provider = route.provider;
 
@@ -65,27 +79,27 @@ pub async fn fetch_routed_history(
     let bars = match provider {
         DataSourceKind::Auto | DataSourceKind::Mt5 => {
             let timeout = Duration::from_secs(if before_time.is_some() || count > 1_000 { 10 } else { 6 });
-            state.bridge.request_history(raw.into(), timeframe.into(), count, before_time, timeout).await?
+            bridge.request_history(raw.into(), timeframe.into(), count, before_time, timeout).await?
         }
         DataSourceKind::Binance | DataSourceKind::Coinbase | DataSourceKind::Okx => {
-            return fetch_crypto_history_with_failover(data_rt, &cfg, &route, timeframe, count, before_time, app).await;
+            return fetch_crypto_history_with_failover(data_rt, &cfg, &route, timeframe, count, before_time).await;
         }
         DataSourceKind::Oanda => {
-            let key = load_provider_key(&state.credentials, provider).await?;
+            let key = load_provider_key(creds, provider).await?;
             let b = oanda::fetch_history(&data_rt.rest_http, &key, cfg.oanda_env, raw, timeframe, count, before_time).await?;
-            data_rt.record_api_health(Some(provider), true, true, format!("OANDA {:?} · {raw}", cfg.oanda_env), None, None, app);
+            data_rt.record_api_health(Some(provider), true, true, format!("OANDA {:?} · {raw}", cfg.oanda_env), None, None);
             b
         }
         DataSourceKind::Alpaca => {
-            let key = load_provider_key(&state.credentials, provider).await?;
+            let key = load_provider_key(creds, provider).await?;
             let b = alpaca::fetch_history(&data_rt.rest_http, &key, raw, timeframe, count, before_time).await?;
-            data_rt.record_api_health(Some(provider), true, true, format!("Alpaca IEX · {raw}"), None, None, app);
+            data_rt.record_api_health(Some(provider), true, true, format!("Alpaca IEX · {raw}"), None, None);
             b
         }
         DataSourceKind::TwelveData => {
-            let key = load_provider_key(&state.credentials, provider).await?;
+            let key = load_provider_key(creds, provider).await?;
             let (b, credits) = twelvedata::fetch_history(&data_rt.rest_http, &key, raw, timeframe, count, before_time).await?;
-            data_rt.record_api_health(Some(provider), true, false, format!("Twelve Data · {raw}"), credits, None, app);
+            data_rt.record_api_health(Some(provider), true, false, format!("Twelve Data · {raw}"), credits, None);
             b
         }
     };
@@ -94,7 +108,7 @@ pub async fn fetch_routed_history(
 
 async fn fetch_crypto_history_with_failover(
     data_rt: &DataApiRuntime, cfg: &DataSourceConfig, route: &ResolvedRoute,
-    timeframe: &str, count: u32, before_time: Option<i64>, app: Option<&AppHandle>,
+    timeframe: &str, count: u32, before_time: Option<i64>,
 ) -> Result<(Vec<Bar>, DataSourceKind), ApiError> {
     let chain = crypto_failover_chain(route.provider, cfg, route.explicit_prefix);
     let mut last_err = ApiError::new("DATA_CRYPTO_ERR", "Crypto history request failed.");
@@ -106,7 +120,7 @@ async fn fetch_crypto_history_with_failover(
         };
         match res {
             Ok(bars) => {
-                data_rt.record_api_health(Some(venue), true, true, format!("{} live · {}", venue.display_name(), route.raw_symbol), None, None, app);
+                data_rt.record_api_health(Some(venue), true, true, format!("{} live · {}", venue.display_name(), route.raw_symbol), None, None);
                 return Ok((bars, venue));
             }
             Err(e) => { last_err = e; }

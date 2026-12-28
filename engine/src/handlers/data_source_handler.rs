@@ -1,12 +1,13 @@
 use std::sync::Arc;
-use tauri::{AppHandle, State};
+use tauri::State;
 use crate::adapters::{
     brand_logo_cache::get_or_fetch_brand_logo,
     data_api::{
-        alpaca, binance, coinbase, dispatch, oanda, okx, poller::DataApiRuntime, twelvedata,
+        alpaca, binance, coinbase, dispatch, mtf_source::MtfApiSource, oanda, okx,
+        poller::DataApiRuntime, twelvedata,
         store::{build_data_settings_response, delete_data_source_key, save_data_source_config, save_data_source_key},
     },
-    mtf_cache::spawn_mtf_prewarm,
+    mtf_cache::spawn_mtf_prewarm_with_api,
 };
 use crate::domain::bridge_protocol::EaOutboundMsg;
 use crate::domain::data_source::{
@@ -27,9 +28,8 @@ pub async fn fetch_active_source_history(
     timeframe: &str,
     count: u32,
     before_time: Option<i64>,
-    app: Option<&AppHandle>,
 ) -> Result<(Vec<Bar>, DataSourceKind), ApiError> {
-    dispatch::fetch_routed_history(state, data_rt, symbol, timeframe, count, before_time, app).await
+    dispatch::fetch_routed_history(state, data_rt, symbol, timeframe, count, before_time).await
 }
 
 #[tauri::command]
@@ -45,16 +45,19 @@ pub async fn get_data_source_settings(
 
 #[tauri::command]
 pub async fn save_data_source_settings(
-    app: AppHandle,
     state: State<'_, AppState>,
     data_rt: State<'_, DataSourceRuntimeState>,
     config: DataSourceConfig,
 ) -> Result<DataSourceSettingsResponse, ApiError> {
+    let prev_source = data_rt.0.config().active_source;
     let (app_dir, cfg_save) = (state.app_dir.clone(), config.clone());
     let saved = tokio::task::spawn_blocking(move || save_data_source_config(&app_dir, &cfg_save))
         .await
         .map_err(|e| ApiError::new("DATA_SAVE_TASK", format!("Failed to save data source config: {e}")))??;
-    data_rt.0.set_config(saved, Some(&app));
+    if prev_source != saved.active_source {
+        state.agent_hub.clear_mtf_cache();
+    }
+    data_rt.0.set_config(saved);
     let (app_dir2, creds, status) = (state.app_dir.clone(), Arc::clone(&state.credentials), data_rt.0.status());
     tokio::task::spawn_blocking(move || build_data_settings_response(&app_dir2, creds.as_ref(), status))
         .await
@@ -63,7 +66,6 @@ pub async fn save_data_source_settings(
 
 #[tauri::command]
 pub async fn save_data_source_api_key(
-    app: AppHandle,
     state: State<'_, AppState>,
     data_rt: State<'_, DataSourceRuntimeState>,
     provider: DataSourceKind,
@@ -79,7 +81,7 @@ pub async fn save_data_source_api_key(
         cfg.disabled_sources.retain(|p| *p != provider);
         let (app_dir, cfg_save) = (state.app_dir.clone(), cfg.clone());
         let _ = tokio::task::spawn_blocking(move || save_data_source_config(&app_dir, &cfg_save)).await;
-        data_rt.0.set_config(cfg, Some(&app));
+        data_rt.0.set_config(cfg);
     }
     data_rt.0.notify_key_changed();
     Ok(res)
@@ -139,17 +141,17 @@ pub async fn test_data_source_connection(
 
 #[tauri::command]
 pub async fn fetch_market_history(
-    app: AppHandle,
     state: State<'_, AppState>,
     warehouse: State<'_, BacktestWarehouseState>,
     data_rt: State<'_, DataSourceRuntimeState>,
+    api_source: State<'_, Arc<MtfApiSource>>,
     symbol: String,
     timeframe: String,
     count: Option<u32>,
     before_time: Option<i64>,
 ) -> Result<Vec<Bar>, ApiError> {
     let req_count = count.unwrap_or(1_500);
-    let (bars, resolved) = fetch_active_source_history(&state, &data_rt.0, &symbol, &timeframe, req_count, before_time, Some(&app)).await?;
+    let (bars, resolved) = fetch_active_source_history(&state, &data_rt.0, &symbol, &timeframe, req_count, before_time).await?;
     if !bars.is_empty() {
         let wh_sym = warehouse_symbol_key(resolved, &symbol);
         let (wh, tf_wh, b_wh) = (Arc::clone(&warehouse.0), timeframe.clone(), bars.clone());
@@ -157,9 +159,7 @@ pub async fn fetch_market_history(
     }
     if before_time.is_none() {
         state.agent_hub.record_history(&symbol, &timeframe, &bars);
-        if resolved == DataSourceKind::Mt5 {
-            spawn_mtf_prewarm(Arc::clone(&state.agent_hub), Arc::clone(&state.bridge), symbol);
-        }
+        spawn_mtf_prewarm_with_api(Arc::clone(&state.agent_hub), Arc::clone(&state.bridge), Arc::clone(&api_source), symbol);
     }
     Ok(bars)
 }

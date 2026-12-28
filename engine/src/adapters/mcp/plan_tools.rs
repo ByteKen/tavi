@@ -1,5 +1,6 @@
 use std::time::Duration;
 use serde_json::{json, Value};
+use crate::adapters::data_api::mtf_source::MtfWarmMode;
 pub use crate::adapters::mcp::plan_schemas::plan_tool_definitions;
 use crate::adapters::mcp::server::McpDeps;
 use crate::use_cases::chart_plan::anchor::anchor_chart_plan_to_bars;
@@ -52,11 +53,10 @@ async fn run_window_stats_tool(deps: &McpDeps, args: &Value, default_tz_offset_m
         .unwrap_or((broker_off / 60) as i32);
 
     let mut bars = deps.hub.cached_bars(&sym, sample_tf);
-    if bars.len() < 900 && deps.bridge.is_connected() {
-        if let Ok(fetched) = deps.bridge.request_history(sym.clone(), sample_tf.to_string(), WINDOW_HISTORY_BARS, None, WINDOW_HISTORY_TIMEOUT).await {
-            if fetched.len() > bars.len() {
-                bars = fetched;
-            }
+    if bars.len() < 900 {
+        let fetched = deps.fetch_tool_bars(&sym, sample_tf, WINDOW_HISTORY_BARS, WINDOW_HISTORY_TIMEOUT, MtfWarmMode::OnDemand).await;
+        if fetched.len() > bars.len() {
+            bars = fetched;
         }
     }
 
@@ -77,11 +77,10 @@ async fn run_volume_profile_tool(deps: &McpDeps, args: &Value) -> Value {
     let mut bars = deps.hub.cached_bars(&sym, tf);
     let need_more = bars.len() < lookback.min(600)
         || start_time.is_some_and(|st| bars.first().is_none_or(|b| b.time > st));
-    if need_more && deps.bridge.is_connected() {
-        if let Ok(fetched) = deps.bridge.request_history(sym.clone(), tf.to_string(), WINDOW_HISTORY_BARS, None, WINDOW_HISTORY_TIMEOUT).await {
-            if fetched.len() > bars.len() {
-                bars = fetched;
-            }
+    if need_more {
+        let fetched = deps.fetch_tool_bars(&sym, tf, WINDOW_HISTORY_BARS, WINDOW_HISTORY_TIMEOUT, MtfWarmMode::OnDemand).await;
+        if fetched.len() > bars.len() {
+            bars = fetched;
         }
     }
 
@@ -107,12 +106,11 @@ async fn run_volume_profile_tool(deps: &McpDeps, args: &Value) -> Value {
             list.first().is_some_and(|b| b.time <= win_start + step_sec)
                 && list.last().is_some_and(|b| b.time >= win_end - step_sec)
         };
-        if !covers(&intra) && deps.bridge.is_connected() {
+        if !covers(&intra) {
             let intra_step = timeframe_seconds(intra_tf).max(60);
             let span_bars = ((intra_end - win_start).max(step_sec) / intra_step + 40).clamp(300, 4_000) as u32;
-            if let Ok(fetched) = deps.bridge.request_history(sym.clone(), intra_tf.to_string(), span_bars, None, WINDOW_HISTORY_TIMEOUT).await {
-                if fetched.len() > intra.len() { intra = fetched; }
-            }
+            let fetched = deps.fetch_tool_bars(&sym, intra_tf, span_bars, WINDOW_HISTORY_TIMEOUT, MtfWarmMode::Background).await;
+            if fetched.len() > intra.len() { intra = fetched; }
         }
         if covers(&intra) {
             use_tf = intra_tf;

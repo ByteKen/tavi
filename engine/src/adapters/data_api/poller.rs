@@ -30,6 +30,7 @@ pub struct DataApiRuntime {
     target: Mutex<(String, String)>,
     status: Mutex<DataSourceStatus>,
     oanda_account: Mutex<Option<(OandaEnvironment, String)>>,
+    event_sink: Mutex<Option<Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>>>,
     pub(crate) generation: AtomicU64,
     pub(crate) notify: Notify,
 }
@@ -49,16 +50,20 @@ impl DataApiRuntime {
         Self {
             rest_http: mk(20), stream_http: mk(45), ws_http, config: Mutex::new(cfg),
             target: Mutex::new(("BTCUSD".into(), "15m".into())), status: Mutex::new(status),
-            oanda_account: Mutex::new(None), generation: AtomicU64::new(1), notify: Notify::new(),
+            oanda_account: Mutex::new(None), event_sink: Mutex::new(None),
+            generation: AtomicU64::new(1), notify: Notify::new(),
         }
     }
 
+    pub fn set_event_sink(&self, sink: Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>) {
+        if let Ok(mut g) = self.event_sink.lock() { *g = Some(sink); }
+    }
     pub fn config(&self) -> DataSourceConfig { self.config.lock().map(|g| g.clone()).unwrap_or_default() }
     pub fn status(&self) -> DataSourceStatus { self.status.lock().map(|g| g.clone()).unwrap_or_else(|_| build_idle_status(&DataSourceConfig::default())) }
-    pub fn set_config(&self, cfg: DataSourceConfig, app: Option<&AppHandle>) {
+    pub fn set_config(&self, cfg: DataSourceConfig) {
         if let Ok(mut g) = self.config.lock() { *g = cfg.clone(); }
         if let Ok(mut acct) = self.oanda_account.lock() { *acct = None; }
-        self.update_status(build_idle_status(&cfg), app);
+        self.update_status(build_idle_status(&cfg));
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.notify.notify_waiters();
     }
@@ -72,17 +77,19 @@ impl DataApiRuntime {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.notify.notify_waiters();
     }
-    pub fn record_api_health(&self, resolved: Option<DataSourceKind>, ok: bool, streaming: bool, detail: String, rate_left: Option<u32>, err: Option<String>, app: Option<&AppHandle>) {
+    pub fn record_api_health(&self, resolved: Option<DataSourceKind>, ok: bool, streaming: bool, detail: String, rate_left: Option<u32>, err: Option<String>) {
         let cfg = self.config();
         let eff = resolved.unwrap_or(cfg.active_source);
         self.update_status(DataSourceStatus {
             active_source: cfg.active_source, resolved_source: resolved, connected: ok, streaming: ok && streaming,
             label: eff.short_label().into(), detail, read_only_execution: eff.is_api_source(), rate_limit_remaining: rate_left, last_error: err,
-        }, app);
+        });
     }
-    fn update_status(&self, next: DataSourceStatus, app: Option<&AppHandle>) {
+    fn update_status(&self, next: DataSourceStatus) {
         if let Ok(mut g) = self.status.lock() { *g = next.clone(); }
-        if let Some(a) = app { let _ = a.emit("tavi://data-source-status", &next); }
+        if let Some(sink) = self.event_sink.lock().ok().and_then(|g| g.clone()) {
+            if let Ok(val) = serde_json::to_value(&next) { sink("tavi://data-source-status", val); }
+        }
     }
 
     pub fn spawn_poller(
@@ -106,7 +113,7 @@ impl DataApiRuntime {
                     && !cfg.is_keyed_provider_enabled(route.provider)
                 {
                     let msg = format!("{} paused in Combined Auto · enable in Settings", route.provider.display_name());
-                    rt.record_api_health(Some(route.provider), false, false, msg.clone(), None, Some(msg), Some(&app));
+                    rt.record_api_health(Some(route.provider), false, false, msg.clone(), None, Some(msg));
                     wait_or_wake(&rt, gen, Duration::from_secs(10)).await;
                     continue;
                 }
@@ -120,9 +127,9 @@ impl DataApiRuntime {
                             Ok((mut tick, venue)) => {
                                 tick.symbol = symbol.clone();
                                 emit_data_tick(&app, &hub, &alerts, &tick);
-                                rt.record_api_health(Some(venue), true, true, format!("{} live · {raw}", venue.display_name()), None, None, Some(&app));
+                                rt.record_api_health(Some(venue), true, true, format!("{} live · {raw}", venue.display_name()), None, None);
                             }
-                            Err((e, failed_venue)) => rt.record_api_health(Some(failed_venue), false, false, e.message.clone(), None, Some(e.message), Some(&app)),
+                            Err((e, failed_venue)) => rt.record_api_health(Some(failed_venue), false, false, e.message.clone(), None, Some(e.message)),
                         }
                         wait_or_wake(&rt, gen, Duration::from_millis(2_000)).await;
                     }
@@ -132,13 +139,13 @@ impl DataApiRuntime {
                                 Ok(mut tick) => {
                                     tick.symbol = symbol.clone();
                                     emit_data_tick(&app, &hub, &alerts, &tick);
-                                    rt.record_api_health(Some(DataSourceKind::Alpaca), true, true, format!("Alpaca IEX · {raw}"), None, None, Some(&app));
+                                    rt.record_api_health(Some(DataSourceKind::Alpaca), true, true, format!("Alpaca IEX · {raw}"), None, None);
                                 }
-                                Err(e) => rt.record_api_health(Some(DataSourceKind::Alpaca), false, false, e.message.clone(), None, Some(e.message), Some(&app)),
+                                Err(e) => rt.record_api_health(Some(DataSourceKind::Alpaca), false, false, e.message.clone(), None, Some(e.message)),
                             }
                             wait_or_wake(&rt, gen, Duration::from_millis(2_000)).await;
                         } else {
-                            rt.record_api_health(Some(DataSourceKind::Alpaca), false, false, "Add Alpaca or Twelve Data key in Settings -> Data Sources".into(), None, Some("Stock API key not configured".into()), Some(&app));
+                            rt.record_api_health(Some(DataSourceKind::Alpaca), false, false, "Add Alpaca or Twelve Data key in Settings -> Data Sources".into(), None, Some("Stock API key not configured".into()));
                             wait_or_wake(&rt, gen, Duration::from_secs(10)).await;
                         }
                     }
@@ -155,7 +162,7 @@ async fn run_oanda_stream_cycle(
     app: &AppHandle, creds: &Arc<dyn CredentialStorePort>, hub: &Arc<AgentHub>, alerts: &Arc<AlertEngine>,
 ) {
     let Some(key) = load_key_async(creds, DataSourceKind::Oanda).await else {
-        rt.record_api_health(Some(DataSourceKind::Oanda), false, false, "Add OANDA or Twelve Data API key in Settings -> Data Sources".into(), None, Some("FX/Gold API key not configured".into()), Some(app));
+        rt.record_api_health(Some(DataSourceKind::Oanda), false, false, "Add OANDA or Twelve Data API key in Settings -> Data Sources".into(), None, Some("FX/Gold API key not configured".into()));
         wait_or_wake(rt, gen, Duration::from_secs(10)).await;
         return;
     };
@@ -163,11 +170,11 @@ async fn run_oanda_stream_cycle(
         Ok(mut tick) => {
             tick.symbol = orig_sym.into();
             emit_data_tick(app, hub, alerts, &tick);
-            rt.record_api_health(Some(DataSourceKind::Oanda), true, false, format!("OANDA {:?} · {raw}", env), None, None, Some(app));
+            rt.record_api_health(Some(DataSourceKind::Oanda), true, false, format!("OANDA {:?} · {raw}", env), None, None);
             Some(tick.bar)
         }
         Err(e) => {
-            rt.record_api_health(Some(DataSourceKind::Oanda), false, false, e.message.clone(), None, Some(e.message), Some(app));
+            rt.record_api_health(Some(DataSourceKind::Oanda), false, false, e.message.clone(), None, Some(e.message));
             wait_or_wake(rt, gen, Duration::from_secs(4)).await;
             return;
         }
@@ -181,7 +188,7 @@ async fn run_oanda_stream_cycle(
     };
     if let Ok(account_id) = acct_id {
         if let Ok(resp) = oanda::open_pricing_stream(&rt.stream_http, &key, env, &account_id, raw).await {
-            rt.record_api_health(Some(DataSourceKind::Oanda), true, true, format!("OANDA {:?} Live Stream · {raw}", env), None, None, Some(app));
+            rt.record_api_health(Some(DataSourceKind::Oanda), true, true, format!("OANDA {:?} Live Stream · {raw}", env), None, None);
             let (tf_secs, pip) = (timeframe_seconds(tf).max(60), symbol_pip_size(raw).max(1e-6));
             let (mut stream, mut buf) = (resp.bytes_stream(), String::new());
             while rt.generation.load(Ordering::SeqCst) == gen {

@@ -2,6 +2,7 @@ pub mod alpaca;
 pub mod binance;
 pub mod coinbase;
 pub mod dispatch;
+pub mod mtf_source;
 pub mod oanda;
 pub mod okx;
 pub mod poller;

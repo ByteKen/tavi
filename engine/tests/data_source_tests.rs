@@ -1,17 +1,21 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
-use serde_json::json;
+use std::sync::{Arc, Mutex};
+use serde_json::{json, Value};
 use tavi_lib::adapters::{
-    data_api::alpaca::{map_alpaca_timeframe, parse_alpaca_bars, split_alpaca_credentials},
-    data_api::binance::{map_binance_interval, parse_binance_klines},
-    data_api::coinbase::{map_coinbase_granularity, parse_coinbase_candles},
-    data_api::oanda::{map_oanda_granularity, parse_oanda_candles, parse_oanda_stream_price},
-    data_api::okx::{map_okx_bar, parse_okx_candles},
-    data_api::twelvedata::{map_twelvedata_interval, parse_twelvedata_series},
-    data_api::store::{
-        delete_data_source_key, load_all_data_key_statuses, load_data_source_config,
-        load_data_source_key, save_data_source_config, save_data_source_key,
+    agent::hub::AgentHub,
+    data_api::{
+        alpaca::{map_alpaca_timeframe, parse_alpaca_bars, split_alpaca_credentials},
+        binance::{map_binance_interval, parse_binance_klines},
+        coinbase::{map_coinbase_granularity, parse_coinbase_candles},
+        mtf_source::MtfApiSource,
+        oanda::{map_oanda_granularity, parse_oanda_candles, parse_oanda_stream_price},
+        okx::{map_okx_bar, parse_okx_candles},
+        poller::DataApiRuntime,
+        store::{delete_data_source_key, load_all_data_key_statuses, load_data_source_config, load_data_source_key, save_data_source_config, save_data_source_key},
+        twelvedata::{map_twelvedata_interval, parse_twelvedata_series},
     },
+    mcp::server::{dispatch_mcp_json_rpc, McpDeps}, mt5::bridge::Mt5BridgeServer,
+    storage::{sqlite_bar_warehouse::SqliteBarWarehouse, sqlite_repo::SqliteWorkspaceRepo},
 };
 use tavi_lib::domain::data_source::{
     format_utc_datetime, parse_utc_datetime, to_alpaca_symbol, to_binance_symbol,
@@ -22,7 +26,7 @@ use tavi_lib::domain::data_source::router::{
     classify_symbol, crypto_failover_chain, resolve_provider_for_symbol, warehouse_symbol_key,
     ProviderAvailability, SymbolAssetClass,
 };
-use tavi_lib::domain::market::ApiError;
+use tavi_lib::domain::market::{ApiError, Bar};
 use tavi_lib::ports::secrets::CredentialStorePort;
 
 #[derive(Default)]
@@ -207,5 +211,40 @@ fn data_source_secrets_stay_isolated_in_vault_and_never_touch_json() {
 
     let deleted = delete_data_source_key(&vault, DataSourceKind::Alpaca).expect("delete key");
     assert!(!deleted.configured);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn api_mtf_warms_htf_from_warehouse_without_mt5_and_reports_connected() {
+    let dir = std::env::temp_dir().join(format!("tavi_api_mtf_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let data_rt = Arc::new(DataApiRuntime::new(&dir));
+    data_rt.set_config(DataSourceConfig { active_source: DataSourceKind::TwelveData, ..Default::default() });
+    let wh = Arc::new(SqliteBarWarehouse::open_in_memory().unwrap());
+    let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let wh_key = warehouse_symbol_key(DataSourceKind::TwelveData, "GOLD");
+    for (tf, step) in [("15m", 900i64), ("1H", 3_600), ("4H", 14_400), ("1D", 86_400)] {
+        let bars: Vec<Bar> = (0..45).map(|i| Bar {
+            time: now_s - (44 - i) * step,
+            open: 2600.0 + i as f64, high: 2604.0 + i as f64, low: 2598.0 + i as f64, close: 2601.2 + i as f64, volume: 100,
+        }).collect();
+        wh.upsert_bars(&wh_key, tf, &bars).unwrap();
+    }
+    let creds: Arc<dyn CredentialStorePort> = Arc::new(MemoryVault::default());
+    let api_source = Arc::new(MtfApiSource::new(Arc::clone(&data_rt), creds, wh));
+    let hub = Arc::new(AgentHub::default());
+    hub.set_active_stream(Some("GOLD"), "15m");
+    let deps = McpDeps {
+        hub, bridge: Arc::new(Mt5BridgeServer::default()),
+        repo: Arc::new(SqliteWorkspaceRepo::open_in_memory().unwrap()), api_source: Some(api_source),
+    };
+    let req = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "get_market_context", "arguments": { "symbol": "GOLD", "timeframe": "15m", "schema_version": "v2" } } }).to_string();
+    let res = dispatch_mcp_json_rpc(&deps, &req).await.unwrap();
+    let ctx: Value = serde_json::from_str(res.pointer("/result/content/0/text").unwrap().as_str().unwrap()).unwrap();
+    assert_eq!(ctx.get("dataReady").and_then(Value::as_bool), Some(true));
+    assert_eq!(ctx.get("connected").and_then(Value::as_bool), Some(true));
+    for tf_k in ["1D", "4H", "1H", "15m"] {
+        assert_eq!(ctx.pointer(&format!("/htfSummary/{tf_k}/dataReady")).and_then(Value::as_bool), Some(true), "missing {tf_k}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

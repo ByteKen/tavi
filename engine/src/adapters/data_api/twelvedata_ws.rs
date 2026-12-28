@@ -84,7 +84,7 @@ pub(crate) async fn run_twelvedata_cycle(
     app: &AppHandle, creds: &Arc<dyn CredentialStorePort>, hub: &Arc<AgentHub>, alerts: &Arc<AlertEngine>,
 ) {
     let Some(k) = load_key_async(creds, DataSourceKind::TwelveData).await else {
-        rt.record_api_health(Some(DataSourceKind::TwelveData), false, false, "Add Twelve Data API key in Settings -> Data Sources".into(), None, Some("API key not configured".into()), Some(app));
+        rt.record_api_health(Some(DataSourceKind::TwelveData), false, false, "Add Twelve Data API key in Settings -> Data Sources".into(), None, Some("API key not configured".into()));
         wait_or_wake(rt, gen, Duration::from_secs(15)).await;
         return;
     };
@@ -94,7 +94,7 @@ pub(crate) async fn run_twelvedata_cycle(
         if rt.generation.load(Ordering::SeqCst) != gen { return; }
         let outcome = run_twelvedata_ws_session(
             &rt.ws_http, &k, orig_sym, &td_sym, tf, &rt.generation, gen, &rt.notify,
-            || rt.record_api_health(Some(DataSourceKind::TwelveData), true, true, format!("Twelve Data WS · {td_sym}"), None, None, Some(app)),
+            || rt.record_api_health(Some(DataSourceKind::TwelveData), true, true, format!("Twelve Data WS · {td_sym}"), None, None),
             |tick| emit_data_tick(app, hub, alerts, &tick),
         ).await;
         match outcome {
@@ -114,13 +114,13 @@ pub(crate) async fn run_twelvedata_cycle(
         Ok((mut tick, credits)) => {
             tick.symbol = orig_sym.into();
             emit_data_tick(app, hub, alerts, &tick);
-            rt.record_api_health(Some(DataSourceKind::TwelveData), true, false, format!("Twelve Data · {raw}"), credits, None, Some(app));
+            rt.record_api_health(Some(DataSourceKind::TwelveData), true, false, format!("Twelve Data · {raw}"), credits, None);
             let next_rem = td_guard::remaining_poll_wait(&td_sym, interval, tf);
             if !next_rem.is_zero() { wait = next_rem; }
         }
         Err(e) => {
             if e.code == "TWELVEDATA_RATE_LIMIT" { wait = Duration::from_secs(60); }
-            rt.record_api_health(Some(DataSourceKind::TwelveData), false, false, e.message.clone(), None, Some(e.message), Some(app));
+            rt.record_api_health(Some(DataSourceKind::TwelveData), false, false, e.message.clone(), None, Some(e.message));
         }
     }
     wait_or_wake(rt, gen, wait).await;

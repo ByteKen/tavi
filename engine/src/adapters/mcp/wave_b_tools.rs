@@ -7,6 +7,7 @@ use crate::adapters::econ_calendar::{
     get_fresh_cached_calendar, get_stale_cached_calendar, now_epoch_ms, store_calendar_cache,
     week_utc_bounds, EconomicCalendarEvent, MT5_CALENDAR_SOURCE,
 };
+use crate::adapters::data_api::mtf_source::MtfWarmMode;
 use crate::adapters::mcp::server::McpDeps;
 pub use crate::adapters::mcp::wave_b_schemas::wave_b_tool_definitions;
 use crate::adapters::mtf_cache::ensure_mtf_warm;
@@ -63,9 +64,14 @@ async fn run_multi_symbol_tool(deps: &McpDeps, args: &Value) -> Value {
     for sym in &deduped {
         let hub = Arc::clone(&deps.hub);
         let bridge = Arc::clone(&deps.bridge);
+        let api_src = deps.api_source.clone();
         let sym_c = sym.clone();
         set.spawn(async move {
-            ensure_mtf_warm(&hub, &bridge, &sym_c, &[tf]).await;
+            if let Some(src) = api_src {
+                src.warm_targets(&hub, &bridge, &sym_c, &[tf], MtfWarmMode::OnDemand).await;
+            } else {
+                ensure_mtf_warm(&hub, &bridge, &sym_c, &[tf]).await;
+            }
         });
     }
     while set.join_next().await.is_some() {}

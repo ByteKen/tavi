@@ -200,3 +200,26 @@ pub fn spawn_mtf_prewarm(hub: Arc<AgentHub>, bridge: Arc<Mt5BridgeServer>, symbo
         ensure_mtf_warm(&hub, &bridge, &symbol, &CORE_MTF_TIMEFRAMES).await;
     });
 }
+
+/// Spawns a non-blocking background pre-warm for either MT5 or Market Data APIs (warehouse-only for Twelve Data).
+pub fn spawn_mtf_prewarm_with_api(
+    hub: Arc<AgentHub>,
+    bridge: Arc<Mt5BridgeServer>,
+    api_source: Arc<crate::adapters::data_api::mtf_source::MtfApiSource>,
+    symbol: String,
+) {
+    if symbol.trim().is_empty() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        api_source
+            .warm_targets(
+                &hub,
+                &bridge,
+                &symbol,
+                &CORE_MTF_TIMEFRAMES,
+                crate::adapters::data_api::mtf_source::MtfWarmMode::Background,
+            )
+            .await;
+    });
+}

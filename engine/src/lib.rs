@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 use adapters::{
-    agent::hub::AgentHub, alert_engine::AlertEngine, data_api::poller::DataApiRuntime,
+    agent::hub::AgentHub, alert_engine::AlertEngine,
+    data_api::{mtf_source::MtfApiSource, poller::DataApiRuntime},
     mcp::server::{spawn_mcp_server, McpDeps}, mt5::bridge::Mt5BridgeServer,
     mt5::listeners::spawn_bridge_listeners, mt5::log_tail::spawn_log_watcher,
     mt5::supervisor::WindowsMt5Supervisor, mtf_cache::spawn_mtf_prewarm,
@@ -100,7 +101,7 @@ pub fn run() {
                 let _ = handle.emit(event, payload);
             });
             bridge.set_event_sink(Arc::clone(&sink));
-            agent_hub.set_event_sink(sink);
+            agent_hub.set_event_sink(Arc::clone(&sink));
 
             let sup_hello = Arc::clone(&supervisor);
             let sup_disc = Arc::clone(&supervisor);
@@ -110,6 +111,7 @@ pub fn run() {
             );
 
             let data_rt = Arc::new(DataApiRuntime::new(&app_dir));
+            data_rt.set_event_sink(sink);
             let tap_hub = Arc::clone(&agent_hub);
             let tap_bridge = Arc::clone(&bridge);
             let tap_repo = Arc::clone(&repo);
@@ -141,9 +143,12 @@ pub fn run() {
             }));
 
             spawn_bridge_listeners(Arc::clone(&bridge));
+            let warehouse = Arc::new(SqliteBarWarehouse::open(&app_dir.join("bars_warehouse.db")).or_else(|_| SqliteBarWarehouse::open_in_memory()).expect("failed to initialize Tavi bar warehouse"));
+            let credentials: Arc<dyn ports::secrets::CredentialStorePort> = Arc::new(WindowsCredentialStore);
+            let api_source = Arc::new(MtfApiSource::new(Arc::clone(&data_rt), Arc::clone(&credentials), Arc::clone(&warehouse)));
 
             let (mcp_deps, log_bridge) = (
-                Arc::new(McpDeps { hub: Arc::clone(&agent_hub), bridge: Arc::clone(&bridge), repo: Arc::clone(&repo) }),
+                Arc::new(McpDeps { hub: Arc::clone(&agent_hub), bridge: Arc::clone(&bridge), repo: Arc::clone(&repo), api_source: Some(Arc::clone(&api_source)) }),
                 Arc::clone(&bridge),
             );
             spawn_mcp_server(Arc::clone(&mcp_deps));
@@ -158,11 +163,10 @@ pub fn run() {
             let autostart = Arc::new(WindowsAutostartAdapter);
             let bg_autostart = Arc::clone(&autostart);
             std::thread::spawn(move || bg_autostart.refresh_if_registered());
-            let warehouse = Arc::new(SqliteBarWarehouse::open(&app_dir.join("bars_warehouse.db")).or_else(|_| SqliteBarWarehouse::open_in_memory()).expect("failed to initialize Tavi bar warehouse"));
             let voice_base_url = spawn_whisper_model_server(app_dir.clone());
-            let credentials: Arc<dyn ports::secrets::CredentialStorePort> = Arc::new(WindowsCredentialStore);
             data_rt.spawn_poller(app.handle().clone(), Arc::clone(&credentials), Arc::clone(&agent_hub), Arc::clone(&alert_engine));
             app.manage(DataSourceRuntimeState(data_rt));
+            app.manage(api_source);
             app.manage(BacktestWarehouseState(warehouse));
             app.manage(BacktestLoopRuntimeState::default());
             app.manage(AppState {

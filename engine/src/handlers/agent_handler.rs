@@ -1,7 +1,8 @@
+use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::Value;
 use tauri::State;
-use crate::adapters::mtf_cache::ensure_mtf_warm;
+use crate::adapters::data_api::mtf_source::{MtfApiSource, MtfWarmMode};
 use crate::domain::context_v2::{ContextSchemaVersion, HTF_TIMEFRAMES};
 use crate::domain::market::{ApiError, OrderSide};
 use crate::domain::structure::{
@@ -29,6 +30,7 @@ pub struct GhostProposalInput {
 #[tauri::command]
 pub async fn get_market_context(
     state: State<'_, AppState>,
+    api_source: State<'_, Arc<MtfApiSource>>,
     symbol: Option<String>,
     timeframe: Option<String>,
     feeds: Option<Vec<String>>,
@@ -51,14 +53,14 @@ pub async fn get_market_context(
     if version == ContextSchemaVersion::V2 {
         targets.extend_from_slice(&HTF_TIMEFRAMES);
     }
-    ensure_mtf_warm(&state.agent_hub, &state.bridge, &eff_sym, &targets).await;
+    api_source.warm_targets(&state.agent_hub, &state.bridge, &eff_sym, &targets, MtfWarmMode::Background).await;
 
     let drawings = state.repo.load_drawings().unwrap_or_default();
-    let stats = state.bridge.stats();
+    let (connected, rtt_ms) = api_source.effective_connection(&state.bridge, &state.agent_hub, &eff_sym);
     let digits = state.bridge.symbol_digits(&eff_sym);
     Ok(state.agent_hub.build_context_json(
-        stats.connected,
-        stats.rtt_ms,
+        connected,
+        rtt_ms,
         &drawings,
         Some(&eff_sym),
         Some(eff_tf),

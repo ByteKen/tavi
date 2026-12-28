@@ -209,7 +209,7 @@ async fn mcp_prompts_v2_context_and_grounded_citations() {
     let sc = build_50_replay_scenarios().into_iter().find(|s| s.id.contains("trend_00")).unwrap();
     hub.record_history(&sc.symbol, &sc.timeframe, &sc.bars);
     for (tf, bars) in &sc.htf_bars { hub.record_history(&sc.symbol, tf, bars); }
-    let deps = McpDeps { hub: Arc::clone(&hub), bridge: Arc::new(Mt5BridgeServer::default()), repo: Arc::new(SqliteWorkspaceRepo::open_in_memory().unwrap()) };
+    let deps = McpDeps { hub: Arc::clone(&hub), bridge: Arc::new(Mt5BridgeServer::default()), repo: Arc::new(SqliteWorkspaceRepo::open_in_memory().unwrap()), api_source: None };
 
     let plist = dispatch_mcp_json_rpc(&deps, r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#).await.unwrap();
     assert_eq!(plist.pointer("/result/prompts").unwrap().as_array().unwrap().len(), 3);
