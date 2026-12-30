@@ -149,6 +149,7 @@ export function applyClosePosition(
     exit: markPrice,
     realizedPnl: Number(realized.toFixed(2)),
     rMultiple: Number(rMultiple.toFixed(2)),
+    openedAtUtc: target.openedAtUtc.includes('T') ? target.openedAtUtc : undefined,
     closedAtUtc: isoTs,
     note: fraction < 1 ? 'Partial close' : 'Manual close',
   };

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, X, Zap } from 'lucide-react';
+import { Clock, Crosshair, X, Zap } from 'lucide-react';
 import { SegmentedTabs } from '@/components/ui/segmented-tabs';
 import { getSymbolSpec } from '@/constants/symbols';
 import { tickBus } from '@/lib/market/tick-bus';
@@ -10,6 +10,7 @@ import { calculateRiskMetrics, defaultProtectionLevels, formatPrice } from '@/li
 import { loadTicketLots, saveTicketLots } from '@/lib/risk/ticket-storage';
 import { cn } from '@/lib/utils';
 import { useDailyDdLockout } from '@/hooks/use-daily-dd-lockout';
+import { usePropShield } from '@/hooks/use-prop-shield';
 import { useBrokerSymbolsStore } from '@/stores/broker-symbols-state';
 import { useOrderConfirmStore } from '@/stores/order-confirm-state';
 import { useIsPaperMode, usePaperTradingStore } from '@/stores/paper-trading-state';
@@ -17,7 +18,9 @@ import { getReplaySimulatedQuote, useReplayStore } from '@/stores/replay-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { DdLockoutBanner } from './dd-lockout-banner';
 import { LotSizingView } from './lot-sizing-view';
+import { PropShieldBanner } from './prop-shield-banner';
 import { ProtectionInputsView } from './protection-inputs-view';
+import { useTicketChartSync } from './use-ticket-chart-sync';
 import { useTicketQuote } from './use-ticket-quote';
 import type { OrderSide, OrderType } from '@/lib/market/market.types';
 
@@ -34,21 +37,11 @@ export function OrderTicketCard() {
   const ticketPreset = useWorkspaceStore((s) => s.ticketPreset);
   const clearTicketPreset = useWorkspaceStore((s) => s.clearTicketPreset);
   const submitOptimisticOrder = useWorkspaceStore((s) => s.submitOptimisticOrder);
-  const guardError = useWorkspaceStore((s) => s.guardError);
-  const clearGuardError = useWorkspaceStore((s) => s.clearGuardError);
-  const orderNotice = useWorkspaceStore((s) => s.orderNotice);
-  const clearOrderNotice = useWorkspaceStore((s) => s.clearOrderNotice);
   const requireConfirmation = useWorkspaceStore((s) => s.riskGuards.requireConfirmation);
   const liveSubmitting = useWorkspaceStore((s) => s.ghostOrders.some((g) => g.symbol === symbol));
   const replayPaperEquity = useReplayStore((s) => s.paper.equity);
-  const replayNotice = useReplayStore((s) => s.paperNotice);
-  const replayError = useReplayStore((s) => s.paperError);
-  const clearReplayMessages = useReplayStore((s) => s.clearPaperMessages);
   const paperMode = useIsPaperMode();
   const paperBalance = usePaperTradingStore((s) => s.account.balance);
-  const paperNotice = usePaperTradingStore((s) => s.notice);
-  const paperError = usePaperTradingStore((s) => s.error);
-  const clearPaperMessages = usePaperTradingStore((s) => s.clearMessages);
   useBrokerSymbolsStore((s) => s.version);
   const spec = getSymbolSpec(symbol);
   const [orderType, setOrderType] = useState<OrderType>('MARKET');
@@ -77,12 +70,10 @@ export function OrderTicketCard() {
   });
   const quoteSnap = { bid, ask };
   const ddLockout = useDailyDdLockout();
+  const propShield = usePropShield();
   const ddLocked = !replayActive && ddLockout.locked;
+  const propBlocked = !replayActive && propShield.blocked;
   const submitting = replayActive || paperMode ? false : liveSubmitting;
-  const activeNotice = replayActive ? replayNotice : paperMode ? paperNotice : orderNotice;
-  const activeError = replayActive ? replayError : paperMode ? paperError : guardError;
-  const dismissNotice = replayActive ? clearReplayMessages : paperMode ? clearPaperMessages : clearOrderNotice;
-  const dismissError = replayActive ? clearReplayMessages : paperMode ? clearPaperMessages : clearGuardError;
   useEffect(() => { if (!submitting) submitLockRef.current = false; }, [submitting, symbol]);
   useEffect(() => { setLoadedPreset(null); }, [symbol]);
 
@@ -129,9 +120,13 @@ export function OrderTicketCard() {
   const buyCheck = useMemo(() => validateOrderSide({ orderType, side: 'LONG', entry: parsedEntry, sl: parsedSl, tp: parsedTp, bid: quoteSnap.bid, ask: quoteSnap.ask, spec }), [orderType, parsedEntry, parsedSl, parsedTp, quoteSnap.bid, quoteSnap.ask, spec]);
   const sellCheck = useMemo(() => validateOrderSide({ orderType, side: 'SHORT', entry: parsedEntry, sl: parsedSl, tp: parsedTp, bid: quoteSnap.bid, ask: quoteSnap.ask, spec }), [orderType, parsedEntry, parsedSl, parsedTp, quoteSnap.bid, quoteSnap.ask, spec]);
   const directionHint = useMemo(() => inferPendingDirectionHint(orderType, parsedEntry, quoteSnap.bid, quoteSnap.ask, spec), [orderType, parsedEntry, quoteSnap.bid, quoteSnap.ask, spec]);
+  const { pickArmed, togglePickOnChart } = useTicketChartSync({
+    symbol, orderType, precision: spec.precision,
+    onPickedEntry: (next) => { setEntryPrice(next); setLoadedPreset(null); },
+  });
 
   const submitOrder = (side: OrderSide) => {
-    if (submitting || ddLocked || submitLockRef.current) return;
+    if (submitting || ddLocked || propBlocked || submitLockRef.current) return;
     if (!(side === 'LONG' ? buyCheck : sellCheck).valid) return;
     const latest = replayActive ? getReplaySimulatedQuote() : tickBus.getLatest(symbol);
     const levels = resolveOrderLevels({ orderType, side, entryInput: entryPrice, slInput: slEnabled ? slInput : '', tpInput: tpEnabled ? tpInput : '', bid: latest?.bid ?? quoteSnap.bid, ask: latest?.ask ?? quoteSnap.ask, stopPips: metrics.stopPips, targetPips: metrics.targetPips, spec });
@@ -168,57 +163,39 @@ export function OrderTicketCard() {
       </div>
 
       <DdLockoutBanner lockout={ddLockout} replayActive={replayActive} />
+      <PropShieldBanner shield={propShield} />
 
       {loadedPreset && (
         <div className="flex items-center justify-between gap-2 rounded-[4px] border border-line-focus bg-elevated px-2.5 py-1.5 text-[10px] font-medium text-ink">
           <span className="truncate">
-            Ghost: <span className={loadedPreset.side === 'LONG' ? 'text-bull-bright' : 'text-bear-bright'}>{loadedPreset.side} {loadedPreset.orderType}</span>{' '}
-            <span className="font-num">@ {formatPrice(loadedPreset.entry, spec.precision)}</span>
+            Staged: <span className={loadedPreset.side === 'LONG' ? 'text-bull-bright' : 'text-bear-bright'}>{loadedPreset.side} {loadedPreset.orderType}</span> <span className="font-num">@ {formatPrice(loadedPreset.entry, spec.precision)}</span>
           </span>
-          <button type="button" aria-label="Dismiss preset notice" onClick={() => setLoadedPreset(null)} className="text-ink-muted hover:text-ink cursor-pointer">
-            <X className="h-3 w-3" />
-          </button>
+          <button type="button" aria-label="Dismiss preset notice" onClick={() => setLoadedPreset(null)} className="text-ink-muted hover:text-ink cursor-pointer"><X className="h-3 w-3" /></button>
         </div>
-      )}
-
-      {activeNotice && (
-        <button type="button" onClick={dismissNotice} className={cn('rounded-[4px] border px-2.5 py-1.5 text-left text-[10px] cursor-pointer', replayActive ? 'border-amber-500/55 bg-amber-500/14 text-amber-200' : 'border-bull/55 bg-bull/14 text-bull-bright')}>
-          {activeNotice}
-        </button>
-      )}
-      {activeError && (
-        <button type="button" onClick={dismissError} className="rounded-[4px] border border-bear/60 bg-bear/14 px-2.5 py-1.5 text-left text-[10px] text-bear-bright cursor-pointer">
-          {activeError} (dismiss)
-        </button>
       )}
 
       <LotSizingView
         riskPct={riskPct} effectiveLots={effectiveLots} effectiveMargin={effectiveMargin}
-        onToggleRiskPct={(pct) => {
-          if (riskPct === pct) { setRiskPct(null); return; }
-          if (!slEnabled) { ensureDefault('sl'); setSlEnabled(true); }
-          setRiskPct(pct);
-        }}
+        onToggleRiskPct={(pct) => { if (riskPct === pct) { setRiskPct(null); return; } if (!slEnabled) { ensureDefault('sl'); setSlEnabled(true); } setRiskPct(pct); }}
         onManualLots={(next) => { setRiskPct(null); setLots(saveTicketLots(next)); }}
       />
 
       {orderType !== 'MARKET' && (
         <label className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[9.5px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
-              {orderType} Entry Price
-            </span>
-            {directionHint && (
-              <span className={cn('truncate font-num text-[9px] font-medium', directionHint.tone === 'bull' ? 'text-bull-bright' : directionHint.tone === 'bear' ? 'text-bear-bright' : 'text-ink-muted')}>
-                {directionHint.label}
-              </span>
-            )}
+            <span className="text-[9.5px] font-semibold uppercase tracking-[0.08em] text-ink-muted">{orderType} Entry Price</span>
+            {directionHint && <span className={cn('truncate font-num text-[9px] font-medium', directionHint.tone === 'bull' ? 'text-bull-bright' : directionHint.tone === 'bear' ? 'text-bear-bright' : 'text-ink-muted')}>{directionHint.label}</span>}
           </div>
-          <input
-            type="number" step={spec.pipSize} value={entryPrice}
-            onChange={(e) => setEntryPrice(e.target.value)}
-            className="h-[32px] rounded-[4px] border border-line bg-elevated px-2.5 font-num text-[12px] font-medium text-ink outline-none focus:border-accent"
-          />
+          <div className="flex items-center gap-1.5">
+            <input type="number" step={spec.pipSize} value={entryPrice} onChange={(e) => setEntryPrice(e.target.value)} className="h-[32px] min-w-0 flex-1 rounded-[4px] border border-line bg-elevated px-2.5 font-num text-[12px] font-medium text-ink outline-none focus:border-accent" />
+            <button
+              type="button" onClick={togglePickOnChart}
+              aria-label={pickArmed ? 'Cancel chart price pick' : 'Pick price on chart'} aria-pressed={pickArmed}
+              className={cn('flex h-[32px] w-[32px] shrink-0 items-center justify-center rounded-[4px] border transition-colors cursor-pointer', pickArmed ? 'border-amber-400/80 bg-amber-400/18 text-amber-300' : 'border-line bg-elevated text-ink-secondary hover:border-line-focus hover:text-ink')}
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </label>
       )}
 
@@ -229,7 +206,7 @@ export function OrderTicketCard() {
         riskUsd={slEnabled ? effectiveRiskUsd : 0} rewardUsd={tpEnabled ? effectiveRewardUsd : 0} riskRewardRatio={metrics.riskRewardRatio}
         buyCheck={buyCheck} sellCheck={sellCheck}
         preferredSide={loadedPreset?.side ?? directionHint?.side ?? null}
-        confirmSide={null} submitting={submitting || ddLocked}
+        confirmSide={null} submitting={submitting || ddLocked || propBlocked}
         buyPriceRef={buyPriceRef} sellPriceRef={sellPriceRef}
         onToggleSl={() => { if (slEnabled) { setSlEnabled(false); setRiskPct(null); } else { ensureDefault('sl'); setSlEnabled(true); } }}
         onToggleTp={() => { if (tpEnabled) setTpEnabled(false); else { ensureDefault('tp'); setTpEnabled(true); } }}

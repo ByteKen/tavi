@@ -1,159 +1,81 @@
-import {
-  computePositionLineMetrics,
-  layoutStackedPills,
-  shouldShowProtectionBadges,
-} from '@/lib/drawings/position-line-badge-utils';
+import { capVisiblePillsForViewport, clusterPositionsForChart } from '@/lib/drawings/position-cluster-utils';
+import { layoutStackedPills, shouldShowProtectionBadges } from '@/lib/drawings/position-line-badge-utils';
 import { tickBus } from '@/lib/market/tick-bus';
+import { computeClusterLineMetrics } from '@/lib/risk/position-group-utils';
+import { drawPositionCapsule, renderClusterLinesAndRail } from './position-badge-canvas-helpers';
+import { renderArmedTradeRuleLines } from './trade-rule-lines-renderer';
+import type { ClusterSelectionContext, PositionCluster, PositionDisplayMode } from '@/lib/drawings/position-cluster-utils';
 import type { PositionBadgeInput } from '@/lib/drawings/position-line-badge-utils';
 import type { Bar, SymbolSpec } from '@/lib/market/market.types';
+import type { DrawnCapsuleSpec } from './position-badge-canvas-helpers';
 
 export interface PositionBadgeHitBox {
   positionId: string;
-  kind: 'entry' | 'sl' | 'tp';
+  positionIds?: string[];
+  clusterId?: string;
+  kind: 'entry' | 'sl' | 'tp' | 'overflow';
   x: number;
   y: number;
   w: number;
   h: number;
 }
 
-interface PillSegment {
-  text: string;
-  color: string;
-  bold?: boolean;
-  gapAfter?: number;
-  dividerAfter?: boolean;
+export interface PositionBadgeRenderOptions {
+  mode?: PositionDisplayMode;
+  selection?: ClusterSelectionContext;
 }
 
-interface DrawnCapsuleSpec {
-  key: string;
-  positionId: string;
-  kind: 'entry' | 'sl' | 'tp';
-  rawY: number;
-  priority: number;
-  height: number;
-  bg: string;
-  leadTint: string;
-  border: string;
-  alpha: number;
-  segments: PillSegment[];
-}
-
-const FONT_REGULAR = '500 10.5px "JetBrains Mono", monospace';
-const FONT_BOLD = '600 10.5px "JetBrains Mono", monospace';
 const ENTRY_H = 24;
 const PROT_H = 21;
-const RIGHT_MARGIN = 10;
-const RADIUS = 6;
-const PAD_X = 9;
-const DIVIDER_PAD = 7;
 
-function resolveMarkPrice(item: PositionBadgeInput, bars: readonly Bar[]): number {
-  const q = tickBus.getLatest(item.symbol);
-  if (q && q.bid > 0 && q.ask > 0) return item.side === 'LONG' ? q.bid : q.ask;
-  return bars[bars.length - 1]?.close ?? item.entry;
-}
-
-function measureCapsuleLayout(ctx: CanvasRenderingContext2D, segments: readonly PillSegment[]) {
-  let w = PAD_X * 2, leadW = 0;
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i];
-    ctx.font = seg.bold ? FONT_BOLD : FONT_REGULAR;
-    w += ctx.measureText(seg.text).width;
-    if (leadW === 0 && seg.dividerAfter) leadW = w - PAD_X + DIVIDER_PAD;
-    if (i < segments.length - 1) w += seg.dividerAfter ? DIVIDER_PAD * 2 + 1 : (seg.gapAfter ?? 5);
-  }
-  return { w: Math.ceil(w), leadW: Math.round(leadW) };
-}
-
-function drawCapsule(
-  ctx: CanvasRenderingContext2D, spec: DrawnCapsuleSpec, centerY: number, shifted: boolean, canvasWidth: number,
-): PositionBadgeHitBox {
-  const { w, leadW } = measureCapsuleLayout(ctx, spec.segments);
-  const x = Math.max(6, Math.round(canvasWidth - w - RIGHT_MARGIN));
-  const top = Math.round(centerY - spec.height / 2);
-
-  ctx.save();
-  ctx.globalAlpha = spec.alpha;
-  if (shifted) {
-    ctx.strokeStyle = spec.border; ctx.lineWidth = 1; ctx.setLineDash([2, 2]);
-    ctx.beginPath(); ctx.moveTo(x - 10, Math.round(spec.rawY) + 0.5); ctx.lineTo(x, Math.round(centerY) + 0.5); ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  ctx.shadowColor = 'rgba(0, 0, 0, 0.58)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 3;
-  ctx.fillStyle = spec.bg; ctx.beginPath(); ctx.roundRect(x, top, w, spec.height, RADIUS); ctx.fill();
-  ctx.shadowColor = 'transparent';
-
-  if (leadW > 0 && spec.leadTint) {
-    ctx.fillStyle = spec.leadTint;
-    ctx.beginPath();
-    ctx.roundRect(x + 1, top + 1, Math.min(w - 2, leadW), spec.height - 2, [RADIUS - 1, 0, 0, RADIUS - 1]);
-    ctx.fill();
-  }
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(x + RADIUS, top + 1.5); ctx.lineTo(x + w - RADIUS, top + 1.5); ctx.stroke();
-
-  ctx.strokeStyle = spec.border; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.roundRect(x + 0.5, top + 0.5, w - 1, spec.height - 1, RADIUS); ctx.stroke();
-
-  let cursorX = x + PAD_X;
-  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  const textY = top + spec.height / 2 + 0.5;
-  for (let i = 0; i < spec.segments.length; i++) {
-    const seg = spec.segments[i];
-    ctx.font = seg.bold ? FONT_BOLD : FONT_REGULAR; ctx.fillStyle = seg.color;
-    ctx.fillText(seg.text, cursorX, textY);
-    cursorX += ctx.measureText(seg.text).width;
-    if (i < spec.segments.length - 1) {
-      if (seg.dividerAfter) {
-        const divX = Math.round(cursorX + DIVIDER_PAD) + 0.5;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(divX, top + 5); ctx.lineTo(divX, top + spec.height - 5); ctx.stroke();
-        cursorX += DIVIDER_PAD * 2 + 1;
-      } else {
-        cursorX += seg.gapAfter ?? 5;
-      }
-    }
-  }
-  ctx.restore();
-  return { positionId: spec.positionId, kind: spec.kind, x, y: top, w, h: spec.height };
+function resolveMarkPrice(symbol: string, side: 'LONG' | 'SHORT', fallback: number, bars: readonly Bar[]): number {
+  const q = tickBus.getLatest(symbol);
+  if (q && q.bid > 0 && q.ask > 0) return side === 'LONG' ? q.bid : q.ask;
+  return bars[bars.length - 1]?.close ?? fallback;
 }
 
 function buildProtectionCapsule(
-  item: PositionBadgeInput,
-  kind: 'tp' | 'sl',
-  rawY: number,
-  amountText: string,
-  secondaryText: string | null,
-  totalPositions: number,
+  cluster: PositionCluster, kind: 'tp' | 'sl', rawY: number, amountText: string, secondaryText: string | null, totalClusters: number,
 ): DrawnCapsuleSpec {
   const isTp = kind === 'tp';
-  const staged = isTp ? item.tpStaged : item.slStaged;
-  const tag = isTp ? (staged ? 'TP · DRAG' : 'TP') : (staged ? 'SL · DRAG' : 'SL');
+  const staged = isTp ? cluster.tpStaged : cluster.slStaged;
+  const baseTag = isTp ? (staged ? 'TP · DRAG' : 'TP') : (staged ? 'SL · DRAG' : 'SL');
   return {
-    key: `${item.id}:${kind}`,
-    positionId: item.id,
+    key: `${cluster.clusterId}:${kind}`,
+    positionId: cluster.positionIds[0],
+    positionIds: cluster.positionIds,
+    clusterId: cluster.clusterId,
     kind,
     rawY,
-    priority: staged ? 3 : item.selected ? 2 : 0,
+    priority: staged ? 3 : cluster.selected ? 2 : 0,
     height: PROT_H,
     bg: isTp
       ? (staged ? 'rgba(11, 46, 39, 0.97)' : 'rgba(15, 27, 25, 0.95)')
       : (staged ? 'rgba(60, 17, 23, 0.97)' : 'rgba(31, 16, 19, 0.95)'),
     leadTint: isTp ? 'rgba(8, 153, 129, 0.16)' : 'rgba(242, 54, 69, 0.16)',
     border: isTp
-      ? (staged ? '#089981' : item.selected ? 'rgba(8, 153, 129, 0.68)' : 'rgba(8, 153, 129, 0.44)')
-      : (staged ? '#f23645' : item.selected ? 'rgba(242, 54, 69, 0.68)' : 'rgba(242, 54, 69, 0.44)'),
-    alpha: item.selected || item.hovered || totalPositions <= 1 ? 1 : 0.85,
+      ? (staged ? '#089981' : cluster.selected ? 'rgba(8, 153, 129, 0.68)' : 'rgba(8, 153, 129, 0.44)')
+      : (staged ? '#f23645' : cluster.selected ? 'rgba(242, 54, 69, 0.68)' : 'rgba(242, 54, 69, 0.44)'),
+    alpha: cluster.selected || cluster.hovered || totalClusters <= 1 ? 1 : 0.85,
     segments: [
-      { text: tag, color: isTp ? '#4ad9bf' : '#ff7b86', bold: true, dividerAfter: true },
+      { text: cluster.count > 1 ? `${baseTag} ×${cluster.count}` : baseTag, color: isTp ? '#4ad9bf' : '#ff7b86', bold: true, dividerAfter: true },
       { text: amountText, color: isTp ? '#e6faf5' : '#fdecef', bold: true, gapAfter: 6 },
       ...(secondaryText ? [{ text: secondaryText, color: isTp ? '#7ed5c5' : '#ee9aa2' }] : []),
     ],
   };
 }
 
-/** Renders right-anchored Tavi position capsules pixel-locked with canvas price lines. */
+function buildDefaultSelection(positions: readonly PositionBadgeInput[]): ClusterSelectionContext {
+  const selectedIds: string[] = [];
+  const hoveredIds: string[] = [];
+  for (const p of positions) {
+    if (p.selected) selectedIds.push(p.id);
+    if (p.hovered) hoveredIds.push(p.id);
+  }
+  return { selectedIds, hoveredIds, draftSl: null, draftTp: null };
+}
+
+/** Renders right-anchored Tavi position/cluster capsules, anchor lines, and entry density rail. */
 export function renderPositionLineBadges(
   ctx: CanvasRenderingContext2D,
   positions: readonly PositionBadgeInput[],
@@ -162,57 +84,111 @@ export function renderPositionLineBadges(
   canvasHeight: number,
   spec: SymbolSpec,
   priceToY: (price: number) => number | null,
+  options?: PositionBadgeRenderOptions,
 ): PositionBadgeHitBox[] {
   if (positions.length === 0 || canvasWidth < 140 || canvasHeight < 40) return [];
-  const anySelected = positions.some((p) => p.selected);
+
+  const mode = options?.mode ?? 'auto';
+  const selCtx = options?.selection ?? buildDefaultSelection(positions);
+  const priceTol = Math.pow(10, -(spec.precision + 1));
+  const clusters = clusterPositionsForChart(positions, priceToY, mode, { ...selCtx, priceTol });
+  if (clusters.length === 0) return [];
+
+  const singleHoverPos = selCtx.hoveredIds.length === 1
+    ? positions.find((p) => p.id === selCtx.hoveredIds[0]) ?? null : null;
+  renderClusterLinesAndRail(
+    ctx, clusters, canvasWidth, canvasHeight, priceToY,
+    singleHoverPos ? { price: singleHoverPos.entry, side: singleHoverPos.side } : null,
+  );
+  renderArmedTradeRuleLines(ctx, positions, canvasWidth, canvasHeight, spec, priceToY);
+
+  const anySelected = clusters.some((c) => c.selected);
   const capsules: DrawnCapsuleSpec[] = [];
 
-  for (const item of positions) {
-    const m = computePositionLineMetrics(item, resolveMarkPrice(item, bars), spec);
-    const isLong = item.side === 'LONG';
-    const focus = item.selected || item.hovered;
-    const entryY = priceToY(item.entry);
+  for (const cluster of clusters) {
+    const mark = resolveMarkPrice(cluster.symbol, cluster.side, cluster.avgEntry, bars);
+    const m = computeClusterLineMetrics(cluster, mark, spec);
+    const isLong = cluster.side === 'LONG';
+    const focus = cluster.selected || cluster.hovered;
+    const isStack = cluster.count > 1;
+    const entryY = cluster.rawY;
 
-    if (entryY !== null && Number.isFinite(entryY) && entryY >= -ENTRY_H && entryY <= canvasHeight + ENTRY_H) {
+    if (Number.isFinite(entryY) && entryY >= -ENTRY_H && entryY <= canvasHeight + ENTRY_H) {
       const pnlColor = m.pnlTone === 'bull' ? '#26d0b1' : m.pnlTone === 'bear' ? '#ff6b78' : '#d2d2da';
       const rColor = m.pnlTone === 'bull' ? '#8ce3d3' : m.pnlTone === 'bear' ? '#f9a3ab' : '#9898a2';
       capsules.push({
-        key: `${item.id}:entry`, positionId: item.id, kind: 'entry', rawY: entryY,
-        priority: item.selected ? 3 : item.hovered ? 2 : 1, height: ENTRY_H,
+        key: `${cluster.clusterId}:entry`, positionId: cluster.positionIds[0], positionIds: cluster.positionIds,
+        clusterId: cluster.clusterId, kind: 'entry', rawY: entryY,
+        priority: cluster.selected ? 3 : cluster.hovered ? 2 : isStack ? 1.5 : 1, height: ENTRY_H,
         bg: focus ? 'rgba(30, 30, 36, 0.97)' : 'rgba(21, 21, 25, 0.95)',
-        leadTint: isLong ? 'rgba(8, 153, 129, 0.14)' : 'rgba(242, 54, 69, 0.14)',
-        border: item.selected ? 'rgba(255, 255, 255, 0.42)' : item.hovered ? 'rgba(255, 255, 255, 0.26)' : 'rgba(255, 255, 255, 0.15)',
-        alpha: anySelected && !focus ? 0.62 : 1,
+        leadTint: isLong ? 'rgba(8, 153, 129, 0.16)' : 'rgba(242, 54, 69, 0.16)',
+        border: cluster.selected ? 'rgba(255, 255, 255, 0.44)' : cluster.hovered ? 'rgba(255, 255, 255, 0.28)'
+          : isStack ? (isLong ? 'rgba(8, 153, 129, 0.42)' : 'rgba(242, 54, 69, 0.42)') : 'rgba(255, 255, 255, 0.15)',
+        alpha: anySelected && !focus ? 0.62 : 1, stacked: isStack,
         segments: [
-          { text: m.sideLabel, color: isLong ? '#4ad9bf' : '#ff7b86', bold: true, gapAfter: 5 },
+          { text: isStack ? `${m.sideLabel} ×${cluster.count}` : m.sideLabel, color: isLong ? '#4ad9bf' : '#ff7b86', bold: true, gapAfter: 5 },
           { text: m.lotsText, color: '#e6e6eb', dividerAfter: true },
           { text: m.pnlText, color: pnlColor, bold: true, dividerAfter: true },
-          { text: m.liveMetricText, color: rColor },
+          { text: isStack ? `${m.liveMetricText} ▾` : m.liveMetricText, color: rColor },
         ],
       });
     }
 
-    if (!shouldShowProtectionBadges(positions.length, item)) continue;
-    if (item.tp > 0 && m.tpPayoutText) {
-      const tpY = priceToY(item.tp);
+    if (!shouldShowProtectionBadges(clusters.length, cluster)) continue;
+    if (cluster.effectiveTp > 0 && m.tpPayoutText) {
+      const tpY = priceToY(cluster.effectiveTp);
       if (tpY !== null && Number.isFinite(tpY) && tpY >= -PROT_H && tpY <= canvasHeight + PROT_H) {
-        capsules.push(buildProtectionCapsule(item, 'tp', tpY, m.tpPayoutText, m.tpSecondaryText, positions.length));
+        capsules.push(buildProtectionCapsule(cluster, 'tp', tpY, m.tpPayoutText, m.tpSecondaryText, clusters.length));
       }
     }
-    if (item.sl > 0 && m.slRiskText) {
-      const slY = priceToY(item.sl);
+    if (cluster.effectiveSl > 0 && m.slRiskText) {
+      const slY = priceToY(cluster.effectiveSl);
       if (slY !== null && Number.isFinite(slY) && slY >= -PROT_H && slY <= canvasHeight + PROT_H) {
-        capsules.push(buildProtectionCapsule(item, 'sl', slY, m.slRiskText, m.slSecondaryText, positions.length));
+        capsules.push(buildProtectionCapsule(cluster, 'sl', slY, m.slRiskText, m.slSecondaryText, clusters.length));
       }
     }
   }
 
   if (capsules.length === 0) return [];
-  const layout = layoutStackedPills(capsules.map((c) => ({ id: c.key, rawY: c.rawY, priority: c.priority })), ENTRY_H, 14, Math.max(14, canvasHeight - 14), 3);
+  const minY = 14;
+  const maxY = Math.max(14, canvasHeight - 28);
+  const capped = capVisiblePillsForViewport(
+    capsules.map((c) => ({ id: c.key, rawY: c.rawY, priority: c.priority, spec: c })),
+    ENTRY_H, minY, maxY, 3,
+  );
+
+  const visibleCaps = capped.visible.map((v) => v.spec);
+  if (capped.overflowCount > 0) {
+    const visibleKeys = new Set(visibleCaps.map((c) => c.key));
+    const hiddenEntryCaps = capsules.filter((c) => !visibleKeys.has(c.key) && c.kind === 'entry');
+    const firstHidden = hiddenEntryCaps[0];
+    if (firstHidden) {
+      const firstPos = positions.find((p) => p.id === firstHidden.positionId);
+      const side = firstPos?.side ?? 'LONG';
+      const sameSideIds = positions.filter((p) => p.side === side).map((p) => p.id);
+      visibleCaps.push({
+        key: '__overflow__', positionId: sameSideIds[0] ?? firstHidden.positionId, positionIds: sameSideIds,
+        kind: 'overflow', rawY: maxY, priority: 0, height: PROT_H,
+        bg: 'rgba(26, 26, 32, 0.96)', leadTint: 'rgba(212, 163, 89, 0.14)',
+        border: 'rgba(212, 163, 89, 0.42)', alpha: 0.96,
+        segments: [
+          { text: `+${capped.overflowCount} more`, color: '#f0c56d', bold: true, gapAfter: 5 },
+          { text: 'Inspect ▾', color: '#c4c4ce' },
+        ],
+      });
+    }
+  }
+
+  const layout = layoutStackedPills(
+    visibleCaps.map((c) => ({ id: c.key, rawY: c.rawY, priority: c.priority })),
+    ENTRY_H, minY, maxY, 3,
+  );
   const hitBoxes: PositionBadgeHitBox[] = [];
-  for (const cap of [...capsules].sort((a, b) => a.priority - b.priority)) {
+  for (const cap of [...visibleCaps].sort((a, b) => a.priority - b.priority)) {
     const slot = layout.get(cap.key);
-    if (slot) hitBoxes.push(drawCapsule(ctx, cap, slot.y, slot.shifted, canvasWidth));
+    if (!slot) continue;
+    const rect = drawPositionCapsule(ctx, cap, slot.y, slot.shifted, canvasWidth);
+    hitBoxes.push({ positionId: cap.positionId, positionIds: cap.positionIds, clusterId: cap.clusterId, kind: cap.kind, ...rect });
   }
   return hitBoxes;
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { StrategyTesterView } from '@/components/features/backtest/strategy-tester-view';
 import { SegmentedTabs } from '@/components/ui/segmented-tabs';
+import { getSymbolSpec } from '@/constants/symbols';
 import { isEaVersionOutdated } from '@/lib/history/performance-calendar-utils';
 import { tickBus } from '@/lib/market/tick-bus';
 import { cn } from '@/lib/utils';
@@ -10,6 +11,7 @@ import { useDataSourceStore } from '@/stores/data-source-state';
 import { useIsPaperMode, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { getReplaySimulatedQuote, useReplayStore } from '@/stores/replay-state';
 import { executeBulkClosePositions } from '@/stores/workspace-bulk-close';
+import { executeClusterClose, executeClusterModifyProtection } from '@/stores/workspace-cluster-actions';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { computeBlotterSummary } from './blotter-summary-utils';
 import {
@@ -99,6 +101,22 @@ export function BlotterView() {
     const mark = tickBus.getLatest(pos.symbol)?.mid ?? pos.entry;
     if (paperMode) { usePaperTradingStore.getState().closePosition(id, mark, fraction); return; }
     closePosition(id, mark, fraction);
+  };
+
+  const handleGroupBe = (ids: string[], avgEntry: number, grpSymbol: string) => {
+    const first = positions.find((p) => ids.includes(p.id));
+    if (!first) return;
+    const spec = getSymbolSpec(grpSymbol);
+    const targetSl = Number(avgEntry.toFixed(spec.precision));
+    const q = replayActive ? getReplaySimulatedQuote() : tickBus.getLatest(grpSymbol);
+    const valid = !q || (first.side === 'LONG' ? targetSl < q.bid : targetSl > q.ask);
+    if (!valid) {
+      if (paperMode) usePaperTradingStore.setState({ error: 'AVG BE requires the stack to be in net profit', notice: null });
+      else if (replayActive) useReplayStore.setState({ paperError: 'AVG BE requires the stack to be in net profit', paperNotice: null });
+      else useWorkspaceStore.setState({ guardError: 'AVG BE requires the stack to be in net profit' });
+      return;
+    }
+    void executeClusterModifyProtection(ids, { sl: targetSl });
   };
 
   const handleCancelPending = (id: string) => {
@@ -194,6 +212,9 @@ export function BlotterView() {
                   onHalf={(id) => closeByFraction(id, 0.5)}
                   onClose={(id) => closeByFraction(id, 1)}
                   onCloseScope={(scope) => void executeBulkClosePositions(scope, symbol)}
+                  onGroupBe={handleGroupBe}
+                  onGroupHalf={(ids) => void executeClusterClose(ids, { fraction: 0.5 })}
+                  onGroupClose={(ids) => void executeClusterClose(ids, { fraction: 1 })}
                 />
               </div>
             </div>

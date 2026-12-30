@@ -155,6 +155,7 @@ export function closeLivePaperPosition(
     exit: roundedExit,
     realizedPnl,
     rMultiple,
+    openedAtUtc: pos.openedAtUtc,
     closedAtUtc: nowIso,
     note,
   };

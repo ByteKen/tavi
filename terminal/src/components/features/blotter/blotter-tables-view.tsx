@@ -1,76 +1,11 @@
-import { useEffect, useRef } from 'react';
-import { Share2, X } from 'lucide-react';
 import { SymbolIcon } from '@/components/shared/symbol-icon';
 import { getSymbolSpec } from '@/constants/symbols';
 import { formatTradeTimestamp } from '@/lib/history/performance-calendar-utils';
-import { tickBus } from '@/lib/market/tick-bus';
-import {
-  calculatePositionPnl,
-  calculateRMultiple,
-  formatPrice,
-  formatRMultiple,
-  formatSignedMoney,
-} from '@/lib/risk/risk-utils';
+import { formatPrice } from '@/lib/risk/risk-utils';
 import { cn } from '@/lib/utils';
-import { useShareStore } from '@/stores/share-state';
-import { CloseAllPositionsControl } from './close-all-positions-control';
-import type { BridgeLogEntry, PendingOrder, Position, SymbolCode } from '@/lib/market/market.types';
-import type { BulkCloseScope } from '@/lib/risk/bulk-close-utils';
+import type { BridgeLogEntry, PendingOrder } from '@/lib/market/market.types';
 
-interface PositionsTableProps {
-  positions: Position[];
-  activeSymbol: SymbolCode;
-  closingIds?: string[];
-  replayMark?: number | null;
-  onBe: (id: string) => void;
-  onHalf: (id: string) => void;
-  onClose: (id: string) => void;
-  onCloseScope: (scope: BulkCloseScope) => void;
-}
-
-export function PositionsTableView({ positions, activeSymbol, closingIds = [], replayMark = null, onBe, onHalf, onClose, onCloseScope }: PositionsTableProps) {
-  return (
-    <table className="w-full border-collapse text-left font-num text-[11px]">
-      <thead className="sticky top-0 bg-surface font-sans text-[9.5px] font-semibold uppercase tracking-[0.07em] text-ink-muted">
-        <tr className="border-b border-line-muted">
-          <th className="px-3 py-1.5">Symbol</th>
-          <th className="px-2 py-1.5">Side</th>
-          <th className="px-2 py-1.5 text-right">Lots</th>
-          <th className="px-2 py-1.5 text-right">Entry</th>
-          <th className="px-2 py-1.5 text-right">Mark</th>
-          <th className="px-2 py-1.5 text-right">SL</th>
-          <th className="px-2 py-1.5 text-right">TP</th>
-          <th className="px-2 py-1.5 text-right">R-Mult</th>
-          <th className="px-2 py-1.5 text-right">Unrealized</th>
-          <th className="px-3 py-1.5 text-right">
-            <CloseAllPositionsControl positions={positions} activeSymbol={activeSymbol} closingCount={closingIds.length} replayMark={replayMark} onCloseScope={onCloseScope} />
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {positions.length === 0 ? (
-          <tr>
-            <td colSpan={10} className="px-3 py-6 text-center font-sans text-[11px] text-ink-muted">
-              No open positions. Connect MetaTrader 5 and use One-Click HUD or Shift+B / Shift+S to trade.
-            </td>
-          </tr>
-        ) : (
-          positions.map((pos) => (
-            <PositionRow
-              key={pos.id}
-              pos={pos}
-              closing={closingIds.includes(pos.id)}
-              replayMark={replayMark}
-              onBe={() => onBe(pos.id)}
-              onHalf={() => onHalf(pos.id)}
-              onClose={() => onClose(pos.id)}
-            />
-          ))
-        )}
-      </tbody>
-    </table>
-  );
-}
+export { PositionsTableView } from './blotter-positions-table';
 
 export function PendingOrdersTableView({
   orders, eaOutdated, bundledEaVersion, onCancel, onUpdateEa,
@@ -180,67 +115,5 @@ export function BridgeLogListView({ logs }: { logs: BridgeLogEntry[] }) {
         </div>
       ))}
     </div>
-  );
-}
-
-function PositionRow({
-  pos, closing, replayMark, onBe, onHalf, onClose,
-}: {
-  pos: Position; closing: boolean; replayMark: number | null; onBe: () => void; onHalf: () => void; onClose: () => void;
-}) {
-  const spec = getSymbolSpec(pos.symbol);
-  const markRef = useRef<HTMLTableCellElement>(null);
-  const rRef = useRef<HTMLTableCellElement>(null);
-  const pnlRef = useRef<HTMLTableCellElement>(null);
-
-  useEffect(() => {
-    const paint = (mark?: number) => {
-      const hasMark = typeof mark === 'number' && mark > 0;
-      const pnl = hasMark ? calculatePositionPnl(pos, mark, spec) : (pos.profit ?? 0);
-      const rMult = calculateRMultiple(pnl, pos.riskUsd);
-      const color = pnl >= 0 ? 'var(--candle-bull-bright)' : 'var(--candle-bear-bright)';
-      if (markRef.current) markRef.current.textContent = formatPrice(hasMark ? mark : pos.entry, spec.precision);
-      if (rRef.current) { rRef.current.textContent = pos.riskUsd > 0 ? formatRMultiple(rMult) : '—'; rRef.current.style.color = pos.riskUsd > 0 ? color : 'var(--text-muted)'; }
-      if (pnlRef.current) { pnlRef.current.textContent = formatSignedMoney(pnl); pnlRef.current.style.color = color; }
-    };
-    if (replayMark !== null) { paint(replayMark); return; }
-    paint(tickBus.getLatest(pos.symbol)?.mid);
-    return tickBus.subscribe(pos.symbol, (quote) => paint(quote.mid));
-  }, [pos, spec, replayMark]);
-
-  return (
-    <tr className="border-b border-line-muted/70 transition-colors hover:bg-hover/40">
-      <td className="px-3 py-1.5 font-sans font-semibold text-ink">
-        <span className="inline-flex items-center gap-1.5">
-          <SymbolIcon symbol={pos.symbol} size="xs" />
-          {pos.symbol}
-        </span>
-      </td>
-      <td className="px-2 py-1.5">
-        <span
-          className={cn(
-            'rounded-[3px] px-1.5 py-0.5 text-[9px] font-semibold tracking-[0.05em]',
-            pos.side === 'LONG' ? 'bg-bull/18 text-bull-bright' : 'bg-bear/18 text-bear-bright',
-          )}
-        >
-          {pos.side}
-        </span>
-      </td>
-      <td className="px-2 py-1.5 text-right text-ink">{pos.lots.toFixed(2)}</td>
-      <td className="px-2 py-1.5 text-right text-ink-secondary">{formatPrice(pos.entry, spec.precision)}</td>
-      <td ref={markRef} className="px-2 py-1.5 text-right text-ink">{formatPrice(pos.entry, spec.precision)}</td>
-      <td className="px-2 py-1.5 text-right text-bear-bright">{pos.sl > 0 ? formatPrice(pos.sl, spec.precision) : '—'}</td>
-      <td className="px-2 py-1.5 text-right text-bull-bright">{pos.tp > 0 ? formatPrice(pos.tp, spec.precision) : '—'}</td>
-      <td ref={rRef} className="px-2 py-1.5 text-right font-medium text-ink-muted">—</td>
-      <td ref={pnlRef} className="px-2 py-1.5 text-right font-semibold text-bull-bright">+$0.00</td>
-      <td className="px-3 py-1.5 text-right">
-        <div className="inline-flex items-center gap-1.5">
-          <button type="button" aria-label={`Share ${pos.symbol} position card`} title="Share position card" onClick={() => useShareStore.getState().openShare({ tab: 'trade', tradeId: pos.id })} className="flex h-[24px] w-[24px] items-center justify-center rounded-[3px] border border-line bg-elevated text-ink-secondary hover:border-line-focus hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"><Share2 className="h-3 w-3" /></button>
-          <button type="button" disabled={closing} aria-label={`Move ${pos.symbol} stop loss to breakeven`} title="Move SL to breakeven" onClick={onBe} className="h-[24px] min-w-[26px] rounded-[3px] border border-line bg-elevated px-1.5 text-[10px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:opacity-40 cursor-pointer">BE</button>
-          <button type="button" disabled={closing} aria-label={`Close half of ${pos.symbol} position`} title="Close half position" onClick={onHalf} className="h-[24px] min-w-[30px] rounded-[3px] border border-line bg-elevated px-1.5 text-[10px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:opacity-40 cursor-pointer">50%</button>
-          <button type="button" disabled={closing} aria-label={closing ? `Closing ${pos.symbol} position` : `Close ${pos.symbol} position`} title={closing ? 'Closing position…' : 'Close position'} onClick={onClose} className="flex h-[24px] w-[24px] items-center justify-center rounded-[3px] border border-line bg-elevated text-ink-secondary hover:border-bear/60 hover:text-bear-bright focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus disabled:opacity-40 cursor-pointer"><X className="h-3 w-3" /></button>
-        </div>
-      </td>
-    </tr>
   );
 }

@@ -1,24 +1,15 @@
 import { create } from 'zustand';
+import { summarizePositionSet } from '@/lib/risk/position-group-utils';
 import { defaultProtectionLevels } from '@/lib/risk/risk-utils';
 import type { ISeriesApi } from 'lightweight-charts';
 import type { Position, SymbolSpec } from '@/lib/market/market.types';
 import type { ActiveSlTpDrag } from './drawing-drag-utils';
 import type { PositionBadgeHitBox } from './primitives/position-line-badges-renderer';
 
-export interface PriceBounds {
-  from: number;
-  to: number;
-}
+export interface PriceBounds { from: number; to: number; }
+export interface LiveBidAsk { bid: number; ask: number; }
 
-export interface LiveBidAsk {
-  bid: number;
-  ask: number;
-}
-
-/**
- * Picks a visible, valid initial price when spawning a new draggable SL or TP line from
- * the chart position bar (18% / 22% of the visible chart height so it works on any zoom & asset).
- */
+/** Picks a visible, valid initial price when spawning a draggable SL or TP line from the position bar. */
 export function computeSpawnPrice(
   pos: Pick<Position, 'side' | 'entry'>,
   field: 'sl' | 'tp',
@@ -68,15 +59,30 @@ export function validateDraftProtection(
   return null;
 }
 
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 interface PositionBarStore {
   selectedId: string | null;
+  selectedIds: string[];
+  parentClusterIds: string[] | null;
   hoveredId: string | null;
+  hoveredIds: string[];
+  layersPopoverOpen: boolean;
   draftSl: number | null;
   draftTp: number | null;
   saving: boolean;
   error: string | null;
   select: (id: string) => void;
+  selectCluster: (ids: readonly string[], openPopover?: boolean) => void;
+  drillIntoPosition: (id: string) => void;
+  returnToCluster: () => void;
   setHovered: (id: string | null) => void;
+  setHoveredIds: (ids: readonly string[]) => void;
+  setLayersPopoverOpen: (open: boolean) => void;
   clear: () => void;
   setDraftField: (field: 'sl' | 'tp', price: number | null) => void;
   resetDraft: () => void;
@@ -84,24 +90,54 @@ interface PositionBarStore {
   setError: (error: string | null) => void;
 }
 
+const RESET_DRAFT = { draftSl: null, draftTp: null, saving: false, error: null } as const;
+
 export const usePositionBarStore = create<PositionBarStore>((set, get) => ({
   selectedId: null,
+  selectedIds: [],
+  parentClusterIds: null,
   hoveredId: null,
-  draftSl: null,
-  draftTp: null,
-  saving: false,
-  error: null,
+  hoveredIds: [],
+  layersPopoverOpen: false,
+  ...RESET_DRAFT,
   select: (id) => {
-    if (get().selectedId === id) return;
-    set({ selectedId: id, draftSl: null, draftTp: null, saving: false, error: null });
+    const s = get();
+    if (s.selectedId === id && s.selectedIds.length === 1 && s.selectedIds[0] === id) return;
+    set({ selectedId: id, selectedIds: [id], parentClusterIds: null, layersPopoverOpen: false, ...RESET_DRAFT });
+  },
+  selectCluster: (ids, openPopover = false) => {
+    const unique = Array.from(new Set(ids));
+    if (unique.length === 0) { get().clear(); return; }
+    if (unique.length === 1) { get().select(unique[0]); return; }
+    const s = get();
+    if (sameStringList(s.selectedIds, unique) && s.selectedId === null) {
+      if (openPopover && !s.layersPopoverOpen) set({ layersPopoverOpen: true });
+      return;
+    }
+    set({ selectedId: null, selectedIds: unique, parentClusterIds: null, layersPopoverOpen: openPopover, ...RESET_DRAFT });
+  },
+  drillIntoPosition: (id) => {
+    const s = get();
+    const parent = s.selectedIds.length > 1 ? [...s.selectedIds] : s.parentClusterIds;
+    set({ selectedId: id, selectedIds: [id], parentClusterIds: parent, layersPopoverOpen: false, ...RESET_DRAFT });
+  },
+  returnToCluster: () => {
+    const parent = get().parentClusterIds;
+    if (!parent || parent.length <= 1) return;
+    set({ selectedId: null, selectedIds: [...parent], parentClusterIds: null, layersPopoverOpen: false, ...RESET_DRAFT });
   },
   setHovered: (id) => {
-    if (get().hoveredId === id) return;
-    set({ hoveredId: id });
+    const s = get();
+    if (s.hoveredId === id && s.hoveredIds.length === (id ? 1 : 0)) return;
+    set({ hoveredId: id, hoveredIds: id ? [id] : [] });
   },
-  clear: () => set({ selectedId: null, draftSl: null, draftTp: null, saving: false, error: null }),
-  setDraftField: (field, price) =>
-    set(field === 'sl' ? { draftSl: price, error: null } : { draftTp: price, error: null }),
+  setHoveredIds: (ids) => {
+    if (sameStringList(get().hoveredIds, ids)) return;
+    set({ hoveredId: ids.length === 1 ? ids[0] : null, hoveredIds: [...ids] });
+  },
+  setLayersPopoverOpen: (open) => { if (get().layersPopoverOpen !== open) set({ layersPopoverOpen: open }); },
+  clear: () => set({ selectedId: null, selectedIds: [], parentClusterIds: null, layersPopoverOpen: false, ...RESET_DRAFT }),
+  setDraftField: (field, price) => set(field === 'sl' ? { draftSl: price, error: null } : { draftTp: price, error: null }),
   resetDraft: () => set({ draftSl: null, draftTp: null, error: null }),
   setSaving: (saving) => set({ saving }),
   setError: (error) => set({ error }),
@@ -109,11 +145,11 @@ export const usePositionBarStore = create<PositionBarStore>((set, get) => ({
 
 export type PositionPointerHit =
   | { kind: 'drag'; drag: ActiveSlTpDrag }
-  | { kind: 'entry'; positionId: string };
+  | { kind: 'entry'; positionId: string; positionIds?: string[] }
+  | { kind: 'overflow'; positionIds: string[] };
 
 /**
- * Decides whether a position pointer hit should take priority over a drawing under the cursor:
- * direct pill clicks always win; otherwise drawings beat passive entry lines, and drawing handles
+ * Direct pill clicks always win; otherwise drawings beat passive entry lines, and drawing handles
  * or the currently selected drawing beat even an active SL/TP drag line.
  */
 export function shouldPositionHitPreemptDrawing(
@@ -124,37 +160,51 @@ export function shouldPositionHitPreemptDrawing(
 ): boolean {
   if (!posHit) return false;
   if (!drawingHit || badgeHit !== null) return true;
-  if (posHit.kind === 'drag') {
-    return drawingHit.drawingId !== selectedDrawingId && drawingHit.handle === 'body';
-  }
+  if (posHit.kind === 'drag') return drawingHit.drawingId !== selectedDrawingId && drawingHit.handle === 'body';
   return false;
 }
 
-/** Unified hit-test across inline position capsules and horizontal entry/SL/TP lines. */
+/** Unified hit-test across inline position/cluster capsules and horizontal entry/SL/TP lines. */
 export function resolvePositionPointerHit(
   positions: readonly Position[],
   symbol: SymbolSpec['code'],
   series: ISeriesApi<'Candlestick'>,
   y: number,
   badgeHit: PositionBadgeHitBox | null,
-  bar: Pick<PositionBarStore, 'selectedId' | 'draftSl' | 'draftTp'>,
+  bar: Pick<PositionBarStore, 'selectedId' | 'draftSl' | 'draftTp'> & { selectedIds?: readonly string[] },
 ): PositionPointerHit | null {
-  if (badgeHit?.kind === 'entry') return { kind: 'entry', positionId: badgeHit.positionId };
-  if (bar.selectedId) {
-    const sel = positions.find((p) => p.id === bar.selectedId && p.symbol === symbol);
-    if (sel) {
-      if (badgeHit && (badgeHit.kind === 'sl' || badgeHit.kind === 'tp') && badgeHit.positionId === sel.id) {
-        const field = badgeHit.kind;
-        const val = (field === 'sl' ? bar.draftSl : bar.draftTp) ?? sel[field];
-        if (val > 0) return { kind: 'drag', drag: { positionId: sel.id, field, price: val, y, entry: sel.entry, lots: sel.lots, side: sel.side, isDraft: true } };
+  if (badgeHit?.kind === 'overflow') {
+    return { kind: 'overflow', positionIds: badgeHit.positionIds ?? [badgeHit.positionId] };
+  }
+  if (badgeHit?.kind === 'entry') {
+    return { kind: 'entry', positionId: badgeHit.positionId, positionIds: badgeHit.positionIds };
+  }
+  const activeSelIds = bar.selectedIds && bar.selectedIds.length > 0
+    ? bar.selectedIds : bar.selectedId ? [bar.selectedId] : [];
+  if (activeSelIds.length > 0) {
+    const idSet = new Set(activeSelIds);
+    const selList = positions.filter((p) => p.symbol === symbol && idSet.has(p.id));
+    const summary = summarizePositionSet(selList);
+    if (summary) {
+      const mkDrag = (field: 'sl' | 'tp', price: number, dragY: number): PositionPointerHit => ({
+        kind: 'drag',
+        drag: {
+          positionId: selList[0].id, positionIds: selList.map((p) => p.id), layerCount: selList.length,
+          field, price, y: dragY, entry: summary.avgEntry, lots: summary.totalLots, side: summary.side, isDraft: true,
+        },
+      });
+      if (badgeHit && (badgeHit.kind === 'sl' || badgeHit.kind === 'tp')) {
+        const matchesSel = badgeHit.positionIds ? badgeHit.positionIds.some((id) => idSet.has(id)) : idSet.has(badgeHit.positionId);
+        if (matchesSel) {
+          const val = (badgeHit.kind === 'sl' ? bar.draftSl : bar.draftTp) ?? (badgeHit.kind === 'sl' ? summary.sharedSl : summary.sharedTp);
+          if (val > 0) return mkDrag(badgeHit.kind, val, y);
+        }
       }
       for (const field of ['sl', 'tp'] as const) {
-        const val = (field === 'sl' ? bar.draftSl : bar.draftTp) ?? sel[field];
+        const val = (field === 'sl' ? bar.draftSl : bar.draftTp) ?? (field === 'sl' ? summary.sharedSl : summary.sharedTp);
         if (val <= 0) continue;
         const ly = series.priceToCoordinate(val);
-        if (ly !== null && Math.abs(Number(ly) - y) <= 8) {
-          return { kind: 'drag', drag: { positionId: sel.id, field, price: val, y: Number(ly), entry: sel.entry, lots: sel.lots, side: sel.side, isDraft: true } };
-        }
+        if (ly !== null && Math.abs(Number(ly) - y) <= 8) return mkDrag(field, val, Number(ly));
       }
     }
   }

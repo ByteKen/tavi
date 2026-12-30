@@ -155,6 +155,20 @@ export function modifyPaperPosition(account: PaperAccountState, id: string, sl: 
   };
 }
 
+export function modifyPaperOrder(
+  account: PaperAccountState, id: string, price: number, sl: number, tp: number, spec: SymbolSpec,
+): PaperAccountState {
+  if (!Number.isFinite(price) || price <= 0) return account;
+  return {
+    ...account,
+    pendingOrders: account.pendingOrders.map((o) => (
+      o.id === id
+        ? { ...o, price: roundPrec(price, spec.precision), sl: sl > 0 ? roundPrec(sl, spec.precision) : 0, tp: tp > 0 ? roundPrec(tp, spec.precision) : 0 }
+        : o
+    )),
+  };
+}
+
 export function closePaperPosition(
   account: PaperAccountState, id: string, bar: Bar, barIndex: number, fraction: number, spec: SymbolSpec, config: BacktestConfig,
 ): { account: PaperAccountState; closed: SimulatedTrade | null } {
