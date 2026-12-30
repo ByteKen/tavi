@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeLiveDailyDdPct,
   evaluateDailyDdLockout,
+  useDdLockoutStore,
 } from '@/stores/dd-lockout-state';
 
 describe('dd-lockout-state', () => {
@@ -21,6 +22,28 @@ describe('dd-lockout-state', () => {
       realizedDayPnl: 400,
     });
     expect(green).toBe(0);
+
+    // Unloaded balance (0) with hydrated negative realizedDayPnl must NOT spike to 100% DD
+    const unloaded = computeLiveDailyDdPct({
+      balance: 0,
+      equity: null,
+      realizedDayPnl: -60,
+    });
+    expect(unloaded).toBe(0);
+  });
+
+  it('isolates paper and live MT5 daily lockout state across scopes', () => {
+    const store = useDdLockoutStore.getState();
+    store.resetDailyState();
+    store.latchLockout('paper', '2026-12-29', 31.7);
+
+    const next = useDdLockoutStore.getState();
+    expect(next.byScope.paper.lockedUtcDay).toBe('2026-12-29');
+    expect(next.byScope.paper.lockedAtPct).toBe(31.7);
+    expect(next.byScope.mt5.lockedUtcDay).toBeNull();
+    expect(next.byScope.mt5.lockedAtPct).toBeNull();
+
+    store.resetDailyState();
   });
 
   it('latches lockout on breach, stays latched for the UTC day, and auto-resets next UTC day', () => {

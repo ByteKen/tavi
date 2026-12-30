@@ -10,15 +10,17 @@ import { applyUiScale, loadUiScale } from '@/lib/persistence/ui-scale-storage';
 import { useAgentStore } from '@/stores/agent-state';
 import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
 import { useChatStore } from '@/stores/chat-state';
+import { usePropShieldStore } from '@/stores/prop-shield-state';
 import { useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import type { AgentStreamConfig } from '@/lib/bridge/agent-client';
 import type { AiChatConfig, AiProviderId } from '@/lib/chat/chat.types';
 import type { ChartPanMode } from '@/lib/market/market.types';
+import type { PropShieldConfig } from '@/lib/risk/prop-shield.types';
 import type { ChartAppearanceConfig } from '@/stores/chart-appearance-state';
 import type { UiPrefsConfig } from '@/stores/ui-prefs-state';
 
-export type SettingsChangeSection = 'Appearance' | 'Workspace' | 'AI & Agent';
+export type SettingsChangeSection = 'Appearance' | 'Workspace' | 'AI & Agent' | 'Prop & Risk';
 
 export interface EditableChatConfig {
   provider: AiProviderId;
@@ -45,6 +47,7 @@ export interface SettingsSnapshot {
   autostart: boolean | null;
   chatConfig: EditableChatConfig;
   mcpTriggers: EditableMcpTriggers;
+  propShield: PropShieldConfig;
 }
 
 export function pickEditableChatConfig(cfg: AiChatConfig): EditableChatConfig {
@@ -67,6 +70,7 @@ export function pickEditableMcpTriggers(cfg: AgentStreamConfig): EditableMcpTrig
 }
 
 export function captureSettingsSnapshot(autostart: boolean | null): SettingsSnapshot {
+  const ps = usePropShieldStore.getState().config;
   return {
     appearance: { ...useChartAppearanceStore.getState().appearance },
     chartPanMode: useWorkspaceStore.getState().chartPanMode,
@@ -77,7 +81,14 @@ export function captureSettingsSnapshot(autostart: boolean | null): SettingsSnap
     autostart,
     chatConfig: pickEditableChatConfig(useChatStore.getState().config),
     mcpTriggers: pickEditableMcpTriggers(useAgentStore.getState().telemetry.config),
+    propShield: { ...ps, challenge: { ...ps.challenge } },
   };
+}
+
+function propShieldEqual(a: PropShieldConfig, b: PropShieldConfig): boolean {
+  const { challenge: ca, ...ra } = a;
+  const { challenge: cb, ...rb } = b;
+  return shallowEqualRecord(ra, rb) && shallowEqualRecord(ca, cb);
 }
 
 function shallowEqualRecord<T extends object>(a: T, b: T): boolean {
@@ -110,6 +121,7 @@ export function diffSettingsSnapshot(
     baseline.uiPrefs.motionPreset !== current.uiPrefs.motionPreset ||
     baseline.uiPrefs.zoomSpeed !== current.uiPrefs.zoomSpeed ||
     baseline.uiPrefs.alertSounds !== current.uiPrefs.alertSounds ||
+    baseline.uiPrefs.postTradeQuickTag !== current.uiPrefs.postTradeQuickTag ||
     baseline.uiPrefs.traderName !== current.uiPrefs.traderName ||
     Math.round(baseline.uiScale * 100) !== Math.round(current.uiScale * 100) ||
     baseline.autoBootMt5 !== current.autoBootMt5 ||
@@ -126,6 +138,10 @@ export function diffSettingsSnapshot(
 
   if (aiChanged) {
     changed.push('AI & Agent');
+  }
+
+  if (!propShieldEqual(baseline.propShield, current.propShield)) {
+    changed.push('Prop & Risk');
   }
 
   return changed;
@@ -192,5 +208,9 @@ export async function restoreSettingsSnapshot(
     };
     useAgentStore.getState().setConfig(nextMcp);
     void agentClient.updateConfig(nextMcp);
+  }
+
+  if (!propShieldEqual(baseline.propShield, current.propShield)) {
+    usePropShieldStore.getState().replaceConfig(baseline.propShield);
   }
 }

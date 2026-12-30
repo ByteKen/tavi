@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Gauge, Lock, Move, RotateCcw, SlidersHorizontal, User, Volume2, VolumeX } from 'lucide-react';
+import { Gauge, Lock, Move, RotateCcw, SlidersHorizontal, Tag, User, Volume2, VolumeX } from 'lucide-react';
 import { playAlertChime } from '@/lib/alerts/alert-utils';
 import { clearAllSavedViewports } from '@/lib/persistence/chart-state-storage';
 import { cn } from '@/lib/utils';
@@ -8,10 +8,7 @@ import { useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { DesktopShellSettingsSection } from './desktop-shell-settings-section';
 import {
-  SETTINGS_FOCUS_RING,
-  SETTINGS_INPUT_CLASS,
-  SettingsSection,
-  SettingsSegmentedControl,
+  SETTINGS_FOCUS_RING, SETTINGS_INPUT_CLASS, SettingsSection, SettingsSegmentedControl, SettingsSwitch,
 } from './settings-primitives';
 import type { MotionPreset, ZoomSpeed } from '@/stores/ui-prefs-state';
 
@@ -165,37 +162,38 @@ export function WorkspaceTabView({
                 <Volume2 className="h-3 w-3" />
                 <span>Preview</span>
               </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={uiPrefs.alertSounds}
-                aria-labelledby={soundLabelId}
-                aria-describedby={soundDetailId}
-                onClick={() => {
+              <SettingsSwitch
+                checked={uiPrefs.alertSounds}
+                ariaLabelledBy={soundLabelId}
+                ariaDescribedBy={soundDetailId}
+                onToggle={() => {
                   const next = !uiPrefs.alertSounds;
                   updateUiPrefs({ alertSounds: next });
                   flash(next ? 'Alert chimes enabled' : 'Alert chimes muted');
                 }}
-                className={cn(
-                  'inline-flex h-[28px] w-[38px] shrink-0 items-center justify-center rounded-full cursor-pointer',
-                  SETTINGS_FOCUS_RING,
-                )}
-              >
-                <span
-                  className={cn(
-                    'relative flex h-[20px] w-[36px] items-center rounded-full border p-[2px] transition-colors',
-                    uiPrefs.alertSounds ? 'border-white bg-white' : 'border-line-focus bg-active',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'h-[14px] w-[14px] rounded-full transition-transform duration-150',
-                      uiPrefs.alertSounds ? 'translate-x-[16px] bg-black' : 'translate-x-0 bg-ink-secondary',
-                    )}
-                  />
-                </span>
-              </button>
+              />
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-ink">
+                <Tag className="h-3.5 w-3.5 text-ink-secondary" />
+                <span>Post-Trade Quick-Tag Prompt</span>
+              </div>
+              <div className="mt-0.5 text-[10.5px] leading-snug text-ink-muted">
+                Show a dismissible 1-click Setup &amp; Mistake tag card after live MT5 positions close (skipped in Paper &amp; Replay).
+              </div>
+            </div>
+            <SettingsSwitch
+              checked={uiPrefs.postTradeQuickTag}
+              ariaLabel="Toggle post-trade quick-tag prompt"
+              onToggle={() => {
+                const next = !uiPrefs.postTradeQuickTag;
+                updateUiPrefs({ postTradeQuickTag: next });
+                flash(next ? 'Post-trade quick-tag enabled' : 'Post-trade quick-tag muted');
+              }}
+            />
           </div>
         </div>
       </SettingsSection>
@@ -240,11 +238,7 @@ export function WorkspaceTabView({
         </div>
       </SettingsSection>
 
-      <DesktopShellSettingsSection
-        onFlash={flash}
-        revision={shellRevision}
-        onPrefChange={onShellPrefChange}
-      />
+      <DesktopShellSettingsSection onFlash={flash} revision={shellRevision} onPrefChange={onShellPrefChange} />
     </div>
   );
 }

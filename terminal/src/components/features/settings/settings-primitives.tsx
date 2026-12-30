@@ -104,3 +104,45 @@ export function SettingsSection({
     </section>
   );
 }
+
+interface SettingsSwitchProps {
+  checked: boolean;
+  onToggle: () => void;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
+}
+
+export function SettingsSwitch({
+  checked, onToggle, ariaLabel, ariaLabelledBy, ariaDescribedBy,
+}: SettingsSwitchProps) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      aria-describedby={ariaDescribedBy}
+      onClick={onToggle}
+      className={cn(
+        'inline-flex h-[28px] w-[38px] shrink-0 items-center justify-center rounded-full cursor-pointer',
+        SETTINGS_FOCUS_RING,
+      )}
+    >
+      <span
+        className={cn(
+          'relative flex h-[20px] w-[36px] items-center rounded-full border p-[2px] transition-colors',
+          checked ? 'border-white bg-white' : 'border-line-focus bg-active',
+        )}
+      >
+        <span
+          className={cn(
+            'h-[14px] w-[14px] rounded-full transition-transform duration-150',
+            checked ? 'translate-x-[16px] bg-black' : 'translate-x-0 bg-ink-secondary',
+          )}
+        />
+      </span>
+    </button>
+  );
+}

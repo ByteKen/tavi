@@ -6,6 +6,7 @@ import {
   CHART_TIMEZONE_OPTIONS,
   useChartAppearanceStore,
 } from '@/stores/chart-appearance-state';
+import { toast } from '@/stores/toast-state';
 import { useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { AppThemePicker, CheckOption, ColorSwatch, SegmentedPills } from './appearance-controls';
 import { SETTINGS_FOCUS_RING, SETTINGS_INPUT_CLASS, SettingsSection } from './settings-primitives';
@@ -24,11 +25,13 @@ export function AppearanceTabView() {
     const def = getAppTheme(nextTheme);
     updateUiPrefs({ appTheme: nextTheme });
     update(def.chartPatch);
+    toast.info(`Theme · ${def.label}`, undefined, { dedupeKey: 'app-theme' });
   };
 
   const handleResetAll = () => {
     updateUiPrefs({ appTheme: 'soft-dark' });
     reset();
+    toast.info('Appearance reset to defaults', undefined, { dedupeKey: 'app-theme' });
   };
 
   return (
@@ -57,7 +60,7 @@ export function AppearanceTabView() {
             <button
               key={preset.id}
               type="button"
-              onClick={() => applyPreset(preset.id)}
+              onClick={() => { applyPreset(preset.id); toast.info(`Chart preset · ${preset.label}`, undefined, { dedupeKey: 'chart-preset' }); }}
               className={cn(
                 'inline-flex min-h-[28px] items-center gap-1.5 rounded-[4px] border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-line-focus hover:text-ink cursor-pointer',
                 SETTINGS_FOCUS_RING,

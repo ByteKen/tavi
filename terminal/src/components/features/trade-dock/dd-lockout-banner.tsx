@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Lock, ShieldAlert, Unlock } from 'lucide-react';
 import { useDdLockoutStore } from '@/stores/dd-lockout-state';
+import { toast } from '@/stores/toast-state';
 import type { LiveDdLockoutSnapshot } from '@/hooks/use-daily-dd-lockout';
 
 interface DdLockoutBannerProps {
@@ -31,7 +32,7 @@ export function DdLockoutBanner({ lockout, replayActive }: DdLockoutBannerProps)
         </span>
         <button
           type="button"
-          onClick={relockToday}
+          onClick={() => { relockToday(lockout.scope); toast.info('Daily DD Lockout re-enabled', undefined, { dedupeKey: 'dd-lock', icon: 'lock' }); }}
           className="shrink-0 rounded-[3px] border border-amber-400/40 px-1.5 py-0.5 font-num text-[9px] font-semibold text-amber-200 hover:bg-amber-400/15 cursor-pointer"
         >
           Re-lock
@@ -78,7 +79,8 @@ export function DdLockoutBanner({ lockout, replayActive }: DdLockoutBannerProps)
             type="button"
             onClick={() => {
               setConfirming(false);
-              overrideForToday();
+              overrideForToday(lockout.scope);
+              toast.warning('DD Lockout overridden today', 'Resets at 00:00 UTC', { dedupeKey: 'dd-lock' });
             }}
             className="h-[26px] flex-1 rounded-[4px] border border-bear/70 bg-bear px-2 text-[10px] font-semibold text-white transition-colors hover:bg-sell-hover cursor-pointer"
           >

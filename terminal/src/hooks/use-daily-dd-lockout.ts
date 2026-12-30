@@ -10,9 +10,10 @@ import {
 import { useIsPaperMode, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { useReplayStore } from '@/stores/replay-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
-import type { DailyDdLockoutEval } from '@/stores/dd-lockout-state';
+import type { DailyDdLockoutEval, DdLockoutScope } from '@/stores/dd-lockout-state';
 
 export interface LiveDdLockoutSnapshot extends DailyDdLockoutEval {
+  scope: DdLockoutScope;
   liveDdPct: number;
   maxDailyDrawdownPct: number;
   hardLockEnabled: boolean;
@@ -36,10 +37,9 @@ export function useDailyDdLockout(): LiveDdLockoutSnapshot {
   const realizedDayPnl = paperMode ? paperRealizedDayPnl : wsRealizedDayPnl;
   const positions = paperMode ? paperPositions : wsPositions;
 
+  const scope: DdLockoutScope = paperMode ? 'paper' : 'mt5';
   const hardLockEnabled = useDdLockoutStore((s) => s.hardLockEnabled);
-  const lockedUtcDay = useDdLockoutStore((s) => s.lockedUtcDay);
-  const lockedAtPct = useDdLockoutStore((s) => s.lockedAtPct);
-  const overrideUtcDay = useDdLockoutStore((s) => s.overrideUtcDay);
+  const scopeState = useDdLockoutStore((s) => s.byScope[scope]);
   const latchLockout = useDdLockoutStore((s) => s.latchLockout);
 
   const [, setTickPulse] = useState(0);
@@ -64,14 +64,14 @@ export function useDailyDdLockout(): LiveDdLockoutSnapshot {
   const today = utcDayKey();
   const evaluated = evaluateDailyDdLockout({
     hardLockEnabled, maxDailyDrawdownPct, ddUsedPct: liveDdPct,
-    lockedUtcDay, lockedAtPct, overrideUtcDay, utcDay: today,
+    lockedUtcDay: scopeState.lockedUtcDay, lockedAtPct: scopeState.lockedAtPct, overrideUtcDay: scopeState.overrideUtcDay, utcDay: today,
   });
 
   useEffect(() => {
-    if ((connected || paperMode) && !replayActive && evaluated.shouldLatch) {
-      latchLockout(today, evaluated.effectiveDdPct);
+    if ((connected || paperMode) && !replayActive && balance > 0 && evaluated.shouldLatch) {
+      latchLockout(scope, today, evaluated.effectiveDdPct);
     }
-  }, [connected, paperMode, replayActive, evaluated.shouldLatch, evaluated.effectiveDdPct, today, latchLockout]);
+  }, [connected, paperMode, replayActive, balance, scope, evaluated.shouldLatch, evaluated.effectiveDdPct, today, latchLockout]);
 
-  return { ...evaluated, liveDdPct, maxDailyDrawdownPct, hardLockEnabled };
+  return { ...evaluated, scope, liveDdPct, maxDailyDrawdownPct, hardLockEnabled };
 }

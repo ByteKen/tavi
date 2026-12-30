@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ShieldCheck, ShieldOff } from 'lucide-react';
 import { NumberInput } from '@/components/ui/number-input';
 import { useDailyDdLockout } from '@/hooks/use-daily-dd-lockout';
+import { usePropShield } from '@/hooks/use-prop-shield';
 import { mt5Client } from '@/lib/bridge/mt5-client';
 import { tickBus } from '@/lib/market/tick-bus';
 import { savePersistedRiskGuards } from '@/lib/persistence/risk-guards-storage';
@@ -16,6 +17,7 @@ export function TradeGuardsCard() {
   const updateRiskGuards = useWorkspaceStore((s) => s.updateRiskGuards);
   const clearGuardError = useWorkspaceStore((s) => s.clearGuardError);
   const ddLockout = useDailyDdLockout();
+  const propShield = usePropShield();
   const setHardLockEnabled = useDdLockoutStore((s) => s.setHardLockEnabled);
 
   const [liveSpread, setLiveSpread] = useState<number | null>(
@@ -36,6 +38,9 @@ export function TradeGuardsCard() {
   const spreadBlocked = spreadEnabled && liveSpread !== null && liveSpread > guards.maxSpreadPips;
   const ddUsedPct = ddLockout.liveDdPct;
   const ddBlocked = ddLockout.locked || (!ddLockout.overridden && ddUsedPct >= guards.maxDailyDrawdownPct);
+  const propBlocked = !propShield.replayActive && propShield.blocked;
+  const anyBlocked = spreadBlocked || ddBlocked || propBlocked;
+  const badgeLabel = spreadBlocked ? 'SPREAD BLOCK' : ddBlocked ? 'DD LOCKED' : propShield.tilt.blocked ? 'TILT LOCK' : propShield.news.blocked ? 'NEWS BLOCK' : 'READY';
 
   const apply = (patch: Partial<RiskGuardConfig>) => {
     const next: RiskGuardConfig = {
@@ -55,7 +60,7 @@ export function TradeGuardsCard() {
     <section className="flex flex-col gap-2.5 px-3 py-3 text-[10.5px]">
       <div className="flex items-center justify-between">
         <span className="inline-flex items-center gap-1.5 text-[9.5px] font-semibold uppercase tracking-[0.09em] text-ink-muted">
-          {spreadBlocked || ddBlocked ? (
+          {anyBlocked ? (
             <ShieldOff className="h-3 w-3 text-bear-bright" />
           ) : (
             <ShieldCheck className="h-3 w-3 text-bull-bright" />
@@ -68,12 +73,12 @@ export function TradeGuardsCard() {
           <span
             className={cn(
               'rounded-[3px] border px-1.5 py-0.5 font-num text-[8.5px] font-medium',
-              spreadBlocked || ddBlocked
+              anyBlocked
                 ? 'border-bear/60 bg-bear/15 text-bear-bright'
                 : 'border-line bg-surface-deep text-ink-muted',
             )}
           >
-            {spreadBlocked ? 'SPREAD BLOCK' : ddBlocked ? 'DD LOCKED' : 'READY'}
+            {badgeLabel}
           </span>
         )}
       </div>

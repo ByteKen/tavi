@@ -3,6 +3,7 @@ import {
   diffSettingsSnapshot,
   formatChangedSections,
 } from '@/components/features/settings/settings-snapshot-utils';
+import { DEFAULT_PROP_SHIELD_CONFIG } from '@/lib/risk/prop-shield.types';
 import { DEFAULT_CHART_APPEARANCE } from '@/stores/chart-appearance-state';
 import { DEFAULT_UI_PREFS } from '@/stores/ui-prefs-state';
 import type { SettingsSnapshot } from '@/components/features/settings/settings-snapshot-utils';
@@ -28,6 +29,10 @@ function makeSnapshot(overrides: Partial<SettingsSnapshot> = {}): SettingsSnapsh
       onFill: true,
       onSpreadSpike: false,
       onBos: true,
+    },
+    propShield: {
+      ...DEFAULT_PROP_SHIELD_CONFIG,
+      challenge: { ...DEFAULT_PROP_SHIELD_CONFIG.challenge },
     },
     ...overrides,
   };
@@ -63,6 +68,15 @@ describe('settings-snapshot-utils', () => {
 
     const themeEdited = makeSnapshot({ uiPrefs: { ...DEFAULT_UI_PREFS, appTheme: 'light' } });
     expect(diffSettingsSnapshot(base, themeEdited)).toEqual(['Appearance']);
+
+    const propEdited = makeSnapshot({
+      propShield: {
+        ...DEFAULT_PROP_SHIELD_CONFIG,
+        newsGuardEnabled: true,
+        challenge: { ...DEFAULT_PROP_SHIELD_CONFIG.challenge },
+      },
+    });
+    expect(diffSettingsSnapshot(base, propEdited)).toEqual(['Prop & Risk']);
   });
 
   it('ignores unresolved async autostart baseline (null) and formats section names cleanly', () => {

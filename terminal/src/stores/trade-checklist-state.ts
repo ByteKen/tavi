@@ -33,7 +33,7 @@ function loadPersisted(): PersistedChecklist {
     items: createDefaultChecklist(),
     requireBeforeOrder: false,
     resetAfterOrder: true,
-    collapsed: false,
+    collapsed: true,
   };
   try {
     const raw = globalThis.localStorage?.getItem(LS_KEY);
@@ -49,7 +49,7 @@ function loadPersisted(): PersistedChecklist {
       items,
       requireBeforeOrder: Boolean(parsed.requireBeforeOrder),
       resetAfterOrder: parsed.resetAfterOrder !== false,
-      collapsed: Boolean(parsed.collapsed),
+      collapsed: typeof parsed.collapsed === 'boolean' ? parsed.collapsed : true,
     };
   } catch {
     return fallback;

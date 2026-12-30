@@ -186,19 +186,32 @@ export function TradeChecklistCard() {
           )}
 
           <div className="flex flex-col gap-1.5 pt-0.5">
-            <div className="flex items-center justify-between gap-2 rounded-[4px] border border-line bg-surface-deep px-2.5 py-1.5 text-[10px]">
-              <span className="text-ink-secondary">Lock orders until all checked</span>
+            <div
+              className={cn(
+                'flex items-center justify-between gap-2 rounded-[4px] border px-2.5 py-1.5 text-[10px] transition-colors',
+                requireBeforeOrder
+                  ? 'border-[#e2c48c]/70 bg-[#e2c48c]/[0.14]'
+                  : 'border-[#e2c48c]/40 bg-[#e2c48c]/[0.07]',
+              )}
+            >
+              <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[#e2c48c]">
+                <Lock className="h-3 w-3 shrink-0 text-[#e2c48c]" />
+                <span className="truncate">Lock orders until all checked</span>
+              </span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={requireBeforeOrder}
+                aria-label="Lock orders until all checked"
                 onClick={() => { setRequireBeforeOrder(!requireBeforeOrder); clearGuardError(); }}
                 className={cn(
                   'flex h-[18px] w-[32px] shrink-0 items-center rounded-full border p-0.5 transition-colors cursor-pointer',
-                  requireBeforeOrder ? 'border-white/50 bg-white justify-end' : 'border-line bg-elevated justify-start',
+                  requireBeforeOrder
+                    ? 'border-[#e2c48c] bg-[#e2c48c] justify-end'
+                    : 'border-[#e2c48c]/45 bg-elevated justify-start',
                 )}
               >
-                <span className={cn('h-3 w-3 rounded-full transition-colors', requireBeforeOrder ? 'bg-black' : 'bg-ink-muted')} />
+                <span className={cn('h-3 w-3 rounded-full transition-colors', requireBeforeOrder ? 'bg-black' : 'bg-[#e2c48c]/80')} />
               </button>
             </div>
             <label className="flex items-center justify-between gap-2 px-1 text-[9.5px] text-ink-muted cursor-pointer">
