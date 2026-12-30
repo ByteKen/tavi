@@ -127,7 +127,7 @@ pub fn plan_tool_definitions() -> Vec<Value> {
                                 "end_time": { "type": "integer", "description": "Optional right edge Unix timestamp (omit to extend forward through current price)." },
                                 "low": { "type": "number" }, "high": { "type": "number" },
                                 "label": { "type": "string", "description": "Concise zone label prefixed with source timeframe when from HTF (e.g. '1H Bearish OB', '4H Bullish FVG')." },
-                                "kind": { "type": "string", "enum": ["demand", "supply", "fvg", "poi"] },
+                                "kind": { "type": "string", "enum": ["demand", "supply", "fvg", "poi"], "description": "Use 'fvg' for Fair Value Gaps (pass exact low/high or remainingLow/remainingHigh, not ce), 'demand'/'supply' for Order Blocks." },
                                 "timeframe": { "type": "string", "description": "Source timeframe (e.g. '1D', '4H', '1H', '15m')." }
                             }
                         }

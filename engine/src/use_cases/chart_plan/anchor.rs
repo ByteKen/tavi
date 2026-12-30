@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use crate::domain::ai_chart_plan::{AiChartPlan, AiExtraDrawing, AiPathPoint, AiPriceLevel, AiPriceZone};
 use crate::domain::market::Bar;
+use crate::use_cases::chart_plan::fvg_audit::{find_fvg_origin_time, fvg_matches_at, fvg_side_hint, is_fvg_zone};
 use crate::use_cases::market_context::structure_indicators::{compute_atr14_series, normalize_timeframe, timeframe_seconds};
 
 fn bar_index_near(bars: &[Bar], time: i64, step: i64) -> Option<usize> {
@@ -35,16 +36,12 @@ fn is_pivot_low(bars: &[Bar], i: usize) -> bool {
     let (l, r) = (i.saturating_sub(2), (i + 2).min(bars.len().saturating_sub(1)));
     (l..=r).all(|j| j == i || bars[i].low <= bars[j].low)
 }
-fn matches_fvg_at(bars: &[Bar], i: usize, low: f64, high: f64, tol: f64) -> bool {
-    if i == 0 || i + 1 >= bars.len() { return false; }
-    ((bars[i - 1].high - low).abs() <= tol && (bars[i + 1].low - high).abs() <= tol)
-        || ((bars[i + 1].high - low).abs() <= tol && (bars[i - 1].low - high).abs() <= tol)
-}
-
 fn is_grounded_zone_origin(bars: &[Bar], zone: &AiPriceZone, step: i64, tol: f64) -> bool {
     let Some(i) = bar_index_near(bars, zone.start_time, step) else { return false };
-    if zone.kind == "fvg" {
-        return (i.saturating_sub(1)..=(i + 1).min(bars.len() - 1)).any(|k| matches_fvg_at(bars, k, zone.low, zone.high, tol));
+    if is_fvg_zone(zone) {
+        let side = fvg_side_hint(zone);
+        return (i.saturating_sub(1)..=(i + 1).min(bars.len() - 1))
+            .any(|k| fvg_matches_at(bars, k, zone.low, zone.high, tol, side, true));
     }
     if zone.kind == "demand" || zone.kind == "supply" {
         let want_down = zone.kind == "demand";
@@ -57,12 +54,9 @@ fn is_grounded_zone_origin(bars: &[Bar], zone: &AiPriceZone, step: i64, tol: f64
 
 fn find_zone_origin(bars: &[Bar], zone: &AiPriceZone, tol: f64) -> Option<i64> {
     if bars.is_empty() { return None; }
-    if zone.kind == "fvg" && bars.len() >= 3 {
-        for i in (1..(bars.len() - 1)).rev() {
-            if matches_fvg_at(bars, i, zone.low, zone.high, tol) { return Some(bars[i].time); }
-        }
-    }
-    if zone.kind == "demand" || zone.kind == "supply" {
+    if is_fvg_zone(zone) {
+        if let Some(t) = find_fvg_origin_time(bars, zone, tol) { return Some(t); }
+    } else if zone.kind == "demand" || zone.kind == "supply" {
         let want_down = zone.kind == "demand";
         let mut best: Option<(f64, i64)> = None;
         for i in (0..bars.len()).rev() {

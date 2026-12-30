@@ -112,3 +112,50 @@ fn fvg_audit_drops_hallucinated_overlap_but_preserves_micro_fvgs_and_non_fvg_zon
     assert!(warnings[0].contains("Dropped ungrounded FVG"));
     assert!(warnings[0].contains("Nearest real 15m FVG"));
 }
+
+#[test]
+fn fvg_labeled_demand_or_supply_anchors_to_directional_gap_and_audits_hallucinations() {
+    // Reproduces live GOLD 15m geometry with overlapping Bearish FVG (9:00) + Bullish FVG (9:30)
+    // and earlier decoy red/green candles matching Order-Block heuristics.
+    let step = 900_i64;
+    let bars = vec![
+        mk(1798592400, 3545.40, 3547.95, 3542.18, 3542.94), // decoy red OB candle at 7:00
+        mk(1798596900, 3540.11, 3546.12, 3539.72, 3544.29),
+        mk(1798597800, 3544.28, 3545.88, 3542.47, 3544.81), // decoy green OB candle at 8:30
+        mk(1798598700, 3544.80, 3551.29, 3544.71, 3548.59), // C1 Bearish FVG (low = 3544.71)
+        mk(1798599600, 3548.60, 3548.80, 3530.42, 3537.94), // C2 Bearish FVG (9:00)
+        mk(1798600500, 3538.11, 3542.28, 3534.40, 3539.40), // C3 Bearish / C1 Bullish (high = 3542.28)
+        mk(1798601400, 3539.27, 3552.89, 3539.00, 3548.88), // C2 Bullish FVG (9:30)
+        mk(1798602300, 3548.89, 3556.22, 3548.04, 3550.99), // C3 Bullish FVG (low = 3548.04)
+        mk(1798603200, 3550.87, 3551.63, 3545.02, 3549.21), // 52.4% fill wick
+    ];
+    let last_t = bars.last().unwrap().time;
+
+    let mut plan = parse_and_validate_chart_plan(
+        "plan-audit-2".into(),
+        &json!({
+            "symbol": "GOLD", "timeframe": "15m", "title": "Mislabeled FVG Test",
+            "bias": "BEARISH", "verdict": "WAIT",
+            "zones": [
+                { "low": 3542.28, "high": 3545.16, "label": "Bullish FVG", "kind": "demand" },
+                { "low": 3542.28, "high": 3544.71, "label": "Bearish FVG", "kind": "supply" },
+                { "low": 3560.00, "high": 3563.00, "label": "Bullish FVG", "kind": "demand" },
+                { "low": 3542.47, "high": 3545.88, "label": "Bearish OB + FVG", "kind": "supply" }
+            ]
+        }),
+        "GOLD", "15m", last_t, step, "2026-12-30T04:47:00Z".into(),
+    ).unwrap();
+
+    anchor_chart_plan_to_bars(&mut plan, &bars, &HashMap::new(), step);
+    let warnings = audit_plan_fvg_zones(&mut plan, &bars, &HashMap::new());
+
+    // Bullish FVG sub-slice anchors to 9:30 (not 7:00 decoy or 9:00 bearish FVG),
+    // Bearish FVG anchors to 9:00 (not 8:30 decoy), hallucinated FVG dropped, OB+FVG confluence kept.
+    assert_eq!(plan.zones.len(), 3);
+    assert_eq!(plan.zones[0].start_time, 1798601400);
+    assert_eq!(plan.zones[1].start_time, 1798599600);
+    assert_eq!(plan.zones[2].label, "Bearish OB + FVG");
+    assert_eq!(plan.zones[2].start_time, 1798597800);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("Dropped ungrounded FVG"));
+}
