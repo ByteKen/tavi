@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.10.1-2962ff?style=flat-square" alt="Version v0.10.1" />
+  <img src="https://img.shields.io/badge/version-v0.11.0-2962ff?style=flat-square" alt="Version v0.11.0" />
   <a href="https://github.com/ByteKen/tavi/releases"><img src="https://img.shields.io/github/downloads/ByteKen/tavi/total?style=flat-square&color=2962ff" alt="GitHub Downloads" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-2962ff?style=flat-square" alt="Platform Windows macOS Linux" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-2962ff?style=flat-square" alt="GPL-3.0 License" />
