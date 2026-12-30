@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use reqwest::{Client, Response, StatusCode};
 use serde_json::Value;
@@ -11,14 +11,30 @@ pub enum LlmStreamChunk<'a> {
     Thinking(&'a str),
 }
 
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+const MAX_SSE_BUFFER_BYTES: usize = 2 * 1024 * 1024;
+const MAX_TOTAL_STREAM_SECS: u64 = 600;
+
 pub fn build_http_client() -> Result<Client, ApiError> {
     Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(120))
         .tcp_keepalive(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent("Tavi-Terminal/1.0")
         .build()
         .map_err(|e| ApiError::new("AI_HTTP_INIT", format!("HTTP client error: {e}")))
+}
+
+/// Reads up to 64 KiB of an error response body so a misbehaving endpoint cannot exhaust memory.
+pub async fn read_capped_error_body(mut resp: Response) -> String {
+    let mut buf = Vec::with_capacity(4096);
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        let remain = MAX_ERROR_BODY_BYTES.saturating_sub(buf.len());
+        if remain == 0 { break; }
+        buf.extend_from_slice(&chunk[..chunk.len().min(remain)]);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 fn extract_provider_error_detail(parsed: Option<&Value>) -> String {
@@ -92,12 +108,19 @@ where
 {
     let mut stream = resp.bytes_stream();
     let mut buf = String::new();
+    let started = Instant::now();
 
     while let Some(chunk) = stream.next().await {
         if cancelled.load(Ordering::Relaxed) {
             return Err(ApiError::new("AI_CANCELLED", "Generation stopped."));
         }
+        if started.elapsed() > Duration::from_secs(MAX_TOTAL_STREAM_SECS) {
+            return Err(ApiError::new("AI_STREAM_TIMEOUT", "AI response exceeded maximum turn duration."));
+        }
         let bytes = chunk.map_err(|e| ApiError::new("AI_STREAM_READ", format!("Stream read failed: {e}")))?;
+        if buf.len().saturating_add(bytes.len()) > MAX_SSE_BUFFER_BYTES {
+            return Err(ApiError::new("AI_STREAM_OVERFLOW", "Provider SSE frame exceeded maximum buffer size."));
+        }
         buf.push_str(&String::from_utf8_lossy(&bytes));
 
         while let Some(nl) = buf.find('\n') {

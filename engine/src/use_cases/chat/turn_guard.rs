@@ -68,7 +68,7 @@ pub fn is_truncated_finish_reason(reason: Option<&str>) -> bool {
     let Some(r) = reason else { return false };
     matches!(
         r.trim().to_ascii_lowercase().as_str(),
-        "length" | "max_tokens" | "max_output_tokens" | "stream_eof"
+        "length" | "max_tokens" | "max_output_tokens" | "pause_turn" | "stream_eof"
     )
 }
 
@@ -185,6 +185,10 @@ mod tests {
         );
         assert_eq!(
             detect_incomplete_turn(&turn("cut off", Some("MAX_TOKENS")), AiProviderId::Gemini, 0, false, false),
+            Some(IncompleteTurnReason::TruncatedOutput)
+        );
+        assert_eq!(
+            detect_incomplete_turn(&turn("", Some("pause_turn")), AiProviderId::Anthropic, 0, false, false),
             Some(IncompleteTurnReason::TruncatedOutput)
         );
         let unclosed_pine = "Built script:\n```pine\n//@version=5\nindicator(\"GOLD\")\nplot(close)";

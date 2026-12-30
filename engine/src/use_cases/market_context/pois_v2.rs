@@ -16,9 +16,9 @@ pub fn detect_fvgs(bars: &[Bar], atr: &[f64], current_price: f64, precision: u32
         let bull_gap = bars[i + 1].low - bars[i - 1].high;
         let bear_gap = bars[i - 1].low - bars[i + 1].high;
 
-        let (side, low, high) = if bull_gap >= 0.25 * atr_i {
+        let (side, low, high) = if bull_gap >= 0.25 * atr_i && bars[i].close > bars[i].open {
             ("BULLISH", bars[i - 1].high, bars[i + 1].low)
-        } else if bear_gap >= 0.25 * atr_i {
+        } else if bear_gap >= 0.25 * atr_i && bars[i].close < bars[i].open {
             ("BEARISH", bars[i + 1].high, bars[i - 1].low)
         } else {
             continue;

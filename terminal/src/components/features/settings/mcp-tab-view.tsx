@@ -4,6 +4,7 @@ import { StatusDot } from '@/components/ui/status-dot';
 import { agentClient } from '@/lib/bridge/agent-client';
 import { cn } from '@/lib/utils';
 import { useAgentStore } from '@/stores/agent-state';
+import { toast } from '@/stores/toast-state';
 import { McpToolsDisclosure } from './mcp-tools-disclosure';
 import {
   SETTINGS_FOCUS_RING,
@@ -52,12 +53,13 @@ export function McpTabView() {
       await navigator.clipboard.writeText(snippet);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       setCopied(true);
+      toast.copy(`Copied ${activeMeta.label} MCP config`);
       copyTimerRef.current = window.setTimeout(() => {
         copyTimerRef.current = null;
         setCopied(false);
       }, 1500);
     } catch {
-      // Clipboard unavailable
+      toast.error('Clipboard copy unavailable');
     }
   };
 

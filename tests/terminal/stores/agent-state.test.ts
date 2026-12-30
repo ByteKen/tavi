@@ -64,4 +64,30 @@ describe('useAgentStore ghost proposal modal lifecycle', () => {
     expect(useAgentStore.getState().proposedGhost).toBeNull();
     expect(useAgentStore.getState().ghostModalOpen).toBe(false);
   });
+
+  it('syncs wall-clock planReveal across windows without duplicate jitter on bundled drawings+reveal messages', () => {
+    useAgentStore.setState({ planReveal: null, revealSeq: 0 });
+    const startedAtMs = Date.now();
+    const remote = {
+      seq: 7,
+      startedAtMs,
+      totalMs: 1400,
+      entries: {
+        'drw-ai-1': { startMs: 0, durationMs: 420, index: 0, toolLabel: 'Order Block' },
+      },
+    };
+    useAgentStore.getState().applyRemoteReveal(remote);
+    const first = useAgentStore.getState().planReveal;
+    expect(first).not.toBeNull();
+    expect(first!.startedAtMs).toBe(startedAtMs);
+    const firstSeq = first!.seq;
+
+    // Duplicate delivery from bundled drawings payload must be a no-op (keeps cursor smooth)
+    useAgentStore.getState().applyRemoteReveal({ ...remote });
+    expect(useAgentStore.getState().planReveal?.seq).toBe(firstSeq);
+
+    // Clearing reveal from any window stops animation cleanly
+    useAgentStore.getState().applyRemoteReveal(null);
+    expect(useAgentStore.getState().planReveal).toBeNull();
+  });
 });

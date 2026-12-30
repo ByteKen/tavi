@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::net::SocketAddr;
 use std::time::Duration;
 use reqwest::header::{ACCEPT_LANGUAGE, CONTENT_TYPE, LOCATION, USER_AGENT};
 use reqwest::redirect::Policy;
@@ -124,32 +125,45 @@ async fn run_search_web(args: &Value) -> (String, bool) {
     (json!({ "query": query, "mode": mode, "fetchedAtUtc": now_iso_utc(), "results": merged, "note": note }).to_string(), ok)
 }
 
-async fn resolve_and_guard_url(raw: &str) -> Result<String, String> {
+fn build_pinned_client(host: &str, addrs: &[SocketAddr]) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(12))
+        .redirect(Policy::none())
+        .resolve_to_addrs(host, addrs)
+        .build()
+        .map_err(|e| format!("Web client init failed: {e}"))
+}
+
+async fn resolve_and_guard_url(raw: &str) -> Result<(String, String, Vec<SocketAddr>), String> {
     let parsed = validate_public_https_url(raw)?;
     let addrs = lookup_host((parsed.host.as_str(), parsed.port))
         .await
         .map_err(|_| format!("Could not resolve host '{}'.", parsed.host))?;
-    let mut any = false;
+    let mut validated = Vec::new();
     for addr in addrs {
-        any = true;
         if !is_public_ip(addr.ip()) {
             return Err(format!("Blocked non-public IP address for host '{}'.", parsed.host));
         }
+        validated.push(addr);
     }
-    if !any { return Err(format!("No DNS records found for '{}'.", parsed.host)); }
-    Ok(parsed.normalized)
+    if validated.is_empty() { return Err(format!("No DNS records found for '{}'.", parsed.host)); }
+    Ok((parsed.normalized, parsed.host, validated))
 }
 
 async fn run_fetch_webpage(args: &Value) -> (String, bool) {
     let raw_url = args.get("url").and_then(Value::as_str).unwrap_or("").trim();
-    let Ok(client) = build_client() else { return ("Failed to initialize HTTP client.".into(), false); };
-    let mut current = match resolve_and_guard_url(raw_url).await {
-        Ok(u) => u,
+    let (mut current, mut host, mut addrs) = match resolve_and_guard_url(raw_url).await {
+        Ok(res) => res,
         Err(e) => return (e, false),
     };
 
     let mut final_resp = None;
     for _ in 0..=MAX_REDIRECTS {
+        // Pin DNS resolution to the exact validated public IPs to eliminate DNS-rebinding TOCTOU.
+        let Ok(client) = build_pinned_client(&host, &addrs) else {
+            return ("Failed to initialize HTTP client.".into(), false);
+        };
         let resp = match client
             .get(&current)
             .header(USER_AGENT, WEB_UA)
@@ -166,7 +180,10 @@ async fn run_fetch_webpage(args: &Value) -> (String, bool) {
                 return ("Redirect response missing Location header.".into(), false);
             };
             let next_raw = match resolve_redirect_url(&current, loc) { Ok(u) => u, Err(e) => return (e, false) };
-            current = match resolve_and_guard_url(&next_raw).await { Ok(u) => u, Err(e) => return (e, false) };
+            match resolve_and_guard_url(&next_raw).await {
+                Ok((u, h, a)) => { current = u; host = h; addrs = a; }
+                Err(e) => return (e, false),
+            }
             continue;
         }
         final_resp = Some(resp);

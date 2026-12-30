@@ -21,6 +21,9 @@ pub fn validate_public_https_url(raw: &str) -> Result<ParsedHttpsUrl, String> {
         return Err("URL authority is invalid or contains credentials.".into());
     }
     let (host, port) = split_host_port(authority)?;
+    if port != 443 {
+        return Err("Only standard HTTPS port 443 is allowed.".into());
+    }
     let lower = host.to_ascii_lowercase();
     let is_local = lower == "localhost"
         || lower.ends_with(".localhost")
@@ -83,17 +86,20 @@ fn is_public_v4(v4: Ipv4Addr) -> bool {
         || v4.is_documentation()
         || cgnat
         || benchmark
-        || a == 0)
+        || a == 0
+        || a >= 240)
 }
 
 fn is_public_v6(v6: Ipv6Addr) -> bool {
     if let Some(v4) = v6.to_ipv4_mapped() {
         return is_public_v4(v4);
     }
-    let seg0 = v6.segments()[0];
-    let ula = (seg0 & 0xfe00) == 0xfc00;
-    let link_local = (seg0 & 0xffc0) == 0xfe80;
-    !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || ula || link_local)
+    let segs = v6.segments();
+    let ula = (segs[0] & 0xfe00) == 0xfc00;
+    let link_local = (segs[0] & 0xffc0) == 0xfe80;
+    let doc = segs[0] == 0x2001 && segs[1] == 0x0db8;
+    let site_local = (segs[0] & 0xffc0) == 0xfec0;
+    !(v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || ula || link_local || doc || site_local)
 }
 
 pub fn url_encode_query(raw: &str) -> String {

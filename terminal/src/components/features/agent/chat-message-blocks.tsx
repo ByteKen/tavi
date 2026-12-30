@@ -3,6 +3,7 @@ import { Check, Copy } from 'lucide-react';
 import { chatClient } from '@/lib/chat/chat-client';
 import { splitMarkdownBlocks, tokenizeInlineMarkdown } from '@/lib/chat/chat-markdown-utils';
 import { cn } from '@/lib/utils';
+import { toast } from '@/stores/toast-state';
 import type { TableAlign } from '@/lib/chat/chat-markdown-utils';
 
 const ALIGN_CLS: Record<TableAlign, string> = {
@@ -107,8 +108,9 @@ export function CodeBlockCard({
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
+      toast.copy(`Copied ${lang || 'code'} snippet`);
       window.setTimeout(() => setCopied(false), 1400);
-    } catch { /* clipboard unavailable */ }
+    } catch { toast.error('Clipboard copy unavailable'); }
   };
 
   return (

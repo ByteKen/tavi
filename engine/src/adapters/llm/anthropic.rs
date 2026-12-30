@@ -2,26 +2,20 @@ use std::collections::BTreeMap;
 use std::sync::atomic::AtomicBool;
 use serde_json::{json, Value};
 use crate::adapters::llm::http::{
-    build_http_client, consume_sse_data, format_provider_http_error, LlmStreamChunk,
+    build_http_client, consume_sse_data, format_provider_http_error, read_capped_error_body, LlmStreamChunk,
 };
+use crate::adapters::llm::native_search::{anthropic_web_search_tool, SourceCollector};
 use crate::domain::chat::{AiChatConfig, LlmMessage, LlmToolCall, LlmTurnOutput};
 use crate::domain::market::ApiError;
 
 fn build_anthropic_tools(mcp_tools: &Value) -> Vec<Value> {
-    mcp_tools
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .map(|t| {
-                    json!({
-                        "name": t.get("name").cloned().unwrap_or(Value::Null),
-                        "description": t.get("description").cloned().unwrap_or(Value::Null),
-                        "input_schema": t.get("inputSchema").cloned().unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+    mcp_tools.as_array().map(|arr| {
+        arr.iter().map(|t| json!({
+            "name": t.get("name").cloned().unwrap_or(Value::Null),
+            "description": t.get("description").cloned().unwrap_or(Value::Null),
+            "input_schema": t.get("inputSchema").cloned().unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
+        })).collect()
+    }).unwrap_or_default()
 }
 
 fn build_anthropic_messages(messages: &[LlmMessage]) -> Vec<Value> {
@@ -88,27 +82,12 @@ fn build_anthropic_messages(messages: &[LlmMessage]) -> Vec<Value> {
 }
 
 #[derive(Default)]
-struct PartialAnthropicTool {
-    id: String,
-    name: String,
-    json_buf: String,
-}
+struct PartialAnthropicTool { id: String, name: String, json_buf: String }
 
-pub async fn stream_anthropic_turn<F>(
-    cfg: &AiChatConfig,
-    base_url: &str,
-    api_key: &str,
-    system_prompt: &str,
-    messages: &[LlmMessage],
-    mcp_tools: Option<&Value>,
-    cancelled: &AtomicBool,
-    mut on_delta: F,
-) -> Result<LlmTurnOutput, ApiError>
-where
-    F: FnMut(LlmStreamChunk<'_>),
-{
-    let client = build_http_client()?;
-    let url = format!("{}/messages", base_url.trim_end_matches('/'));
+pub(crate) fn build_anthropic_request_body(
+    cfg: &AiChatConfig, system_prompt: &str, messages: &[LlmMessage],
+    mcp_tools: Option<&Value>, use_native_web_search: bool,
+) -> Value {
     let model_lower = cfg.model.to_ascii_lowercase();
     let effort = cfg.reasoning_effort.as_api_str();
     let omit_temp = effort.is_some()
@@ -129,12 +108,27 @@ where
         body["thinking"] = json!({ "type": "adaptive" });
         body["output_config"] = json!({ "effort": level });
     }
-    if let Some(tools) = mcp_tools {
-        let defs = build_anthropic_tools(tools);
-        if !defs.is_empty() {
-            body["tools"] = Value::Array(defs);
-        }
+    let mut defs = mcp_tools.map(build_anthropic_tools).unwrap_or_default();
+    if use_native_web_search {
+        defs.push(anthropic_web_search_tool());
     }
+    if !defs.is_empty() {
+        body["tools"] = Value::Array(defs);
+    }
+    body
+}
+
+pub async fn stream_anthropic_turn<F>(
+    cfg: &AiChatConfig, base_url: &str, api_key: &str, system_prompt: &str,
+    messages: &[LlmMessage], mcp_tools: Option<&Value>, use_native_web_search: bool,
+    cancelled: &AtomicBool, mut on_delta: F,
+) -> Result<LlmTurnOutput, ApiError>
+where
+    F: FnMut(LlmStreamChunk<'_>),
+{
+    let client = build_http_client()?;
+    let url = format!("{}/messages", base_url.trim_end_matches('/'));
+    let body = build_anthropic_request_body(cfg, system_prompt, messages, mcp_tools, use_native_web_search);
 
     let resp = client
         .post(&url)
@@ -148,12 +142,13 @@ where
 
     if !resp.status().is_success() {
         let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
+        let text = read_capped_error_body(resp).await;
         return Err(format_provider_http_error("Anthropic", status, &text));
     }
 
     let mut full_text = String::new();
     let mut partials: BTreeMap<u64, PartialAnthropicTool> = BTreeMap::new();
+    let mut sources = SourceCollector::default();
     let mut finish_reason: Option<String> = None;
 
     let _ = consume_sse_data(resp, cancelled, |data| {
@@ -162,39 +157,43 @@ where
         match kind {
             "content_block_start" => {
                 let idx = v.get("index").and_then(Value::as_u64).unwrap_or(0);
-                if v.pointer("/content_block/type").and_then(Value::as_str) == Some("tool_use") {
-                    partials.insert(
-                        idx,
-                        PartialAnthropicTool {
+                match v.pointer("/content_block/type").and_then(Value::as_str) {
+                    Some("tool_use") => {
+                        partials.insert(idx, PartialAnthropicTool {
                             id: v.pointer("/content_block/id").and_then(Value::as_str).unwrap_or("").to_string(),
                             name: v.pointer("/content_block/name").and_then(Value::as_str).unwrap_or("").to_string(),
                             json_buf: String::new(),
-                        },
-                    );
+                        });
+                    }
+                    Some("server_tool_use") => on_delta(LlmStreamChunk::Thinking("Searching the web...\n")),
+                    _ => {}
                 }
             }
             "content_block_delta" => {
                 let idx = v.get("index").and_then(Value::as_u64).unwrap_or(0);
-                let delta_type = v.pointer("/delta/type").and_then(Value::as_str).unwrap_or("");
-                if delta_type == "text_delta" {
-                    if let Some(txt) = v.pointer("/delta/text").and_then(Value::as_str) {
-                        if !txt.is_empty() {
+                match v.pointer("/delta/type").and_then(Value::as_str).unwrap_or("") {
+                    "text_delta" => {
+                        if let Some(txt) = v.pointer("/delta/text").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                             full_text.push_str(txt);
                             on_delta(LlmStreamChunk::Text(txt));
                         }
                     }
-                } else if delta_type == "thinking_delta" {
-                    if let Some(think) = v.pointer("/delta/thinking").and_then(Value::as_str) {
-                        if !think.is_empty() {
+                    "thinking_delta" => {
+                        if let Some(think) = v.pointer("/delta/thinking").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                             on_delta(LlmStreamChunk::Thinking(think));
                         }
                     }
-                } else if delta_type == "input_json_delta" {
-                    if let Some(partial) = v.pointer("/delta/partial_json").and_then(Value::as_str) {
-                        if let Some(entry) = partials.get_mut(&idx) {
-                            entry.json_buf.push_str(partial);
+                    "input_json_delta" => {
+                        if let Some(partial) = v.pointer("/delta/partial_json").and_then(Value::as_str) {
+                            if let Some(entry) = partials.get_mut(&idx) { entry.json_buf.push_str(partial); }
                         }
                     }
+                    "citations_delta" => {
+                        if let Some(url) = v.pointer("/delta/citation/url").and_then(Value::as_str) {
+                            sources.push(v.pointer("/delta/citation/title").and_then(Value::as_str), url);
+                        }
+                    }
+                    _ => {}
                 }
             }
             "message_delta" => {
@@ -212,7 +211,7 @@ where
     })
     .await?;
 
-    let tool_calls = partials
+    let tool_calls: Vec<LlmToolCall> = partials
         .into_iter()
         .filter(|(_, p)| !p.name.is_empty())
         .map(|(idx, p)| LlmToolCall {
@@ -222,5 +221,11 @@ where
         })
         .collect();
 
+    if tool_calls.is_empty() {
+        if let Some(footer) = sources.format_footer_if_unlinked(&full_text) {
+            full_text.push_str(&footer);
+            on_delta(LlmStreamChunk::Text(&footer));
+        }
+    }
     Ok(LlmTurnOutput { text: full_text, tool_calls, finish_reason })
 }

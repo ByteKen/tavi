@@ -1,3 +1,7 @@
+import { formatAiModelDisplayName, sortModelsByBrandOrder } from '@/lib/chat/ai-model-meta';
+import type { SavedCustomModelsMap } from '@/lib/chat/chat-storage-utils';
+import type { AiChatConfig, ProviderPreset } from '@/lib/chat/chat.types';
+
 export interface PopoverRectLike {
   left: number;
   right: number;
@@ -15,10 +19,125 @@ export interface ModelPopoverLayout {
   dir: 'up' | 'down';
 }
 
+export interface ProviderStatusBadge {
+  label: string;
+  ready: boolean;
+}
+
+export interface ActiveProviderModelGroupInput {
+  config: Pick<AiChatConfig, 'provider' | 'model' | 'customBaseUrl'>;
+  presets: readonly ProviderPreset[];
+  savedCustomModels: SavedCustomModelsMap;
+  hasSavedKey: boolean;
+  query?: string;
+}
+
+export interface ActiveProviderModelGroup {
+  preset: ProviderPreset;
+  ready: boolean;
+  statusLabel: string;
+  customSet: Set<string>;
+  totalModels: number;
+  models: string[];
+}
+
+export const MODEL_SEARCH_MIN_ITEMS = 5;
+
 const GAP = 8;
 const VIEWPORT_PAD = 12;
 const IDEAL_HEIGHT = 410;
 const MIN_COMFORTABLE = 310;
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0']);
+
+/** Returns true when `rawUrl` points to a local loopback host (localhost / 127.0.0.1 / ::1). */
+export function isLoopbackBaseUrl(rawUrl?: string): boolean {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return false;
+  try {
+    const host = new URL(trimmed).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost');
+  } catch {
+    return /^(?:localhost|127\.0\.0\.1|\[::1\]|::1|0\.0\.0\.0)(?::\d+)?(?:\/|$)/i.test(trimmed);
+  }
+}
+
+/** Resolves the header readiness badge for a provider without mislabeling remote custom endpoints as Local. */
+export function resolveProviderStatusBadge(
+  preset: Pick<ProviderPreset, 'id' | 'requiresKey' | 'defaultBaseUrl'>,
+  hasSavedKey: boolean,
+  customBaseUrl?: string,
+): ProviderStatusBadge {
+  if (preset.requiresKey) {
+    return hasSavedKey
+      ? { label: 'Key ready', ready: true }
+      : { label: 'No key', ready: false };
+  }
+  const effectiveUrl = (customBaseUrl?.trim() || preset.defaultBaseUrl || '').trim();
+  if (isLoopbackBaseUrl(effectiveUrl)) {
+    return { label: 'Local', ready: true };
+  }
+  if (hasSavedKey) {
+    return { label: 'Key ready', ready: true };
+  }
+  return { label: preset.id === 'custom' ? 'Custom' : 'Remote', ready: true };
+}
+
+/**
+ * Builds the model group strictly for the provider currently selected in Settings.
+ * On `custom`, hides fallback placeholder presets once the user has configured or saved a custom model.
+ */
+export function buildActiveProviderModelGroup({
+  config,
+  presets,
+  savedCustomModels,
+  hasSavedKey,
+  query = '',
+}: ActiveProviderModelGroupInput): ActiveProviderModelGroup {
+  const preset: ProviderPreset = presets.find((p) => p.id === config.provider) ?? {
+    id: config.provider,
+    label: config.provider,
+    defaultBaseUrl: '',
+    defaultModel: config.model,
+    models: [],
+    requiresKey: config.provider !== 'ollama' && config.provider !== 'custom',
+    supportsVision: true,
+  };
+
+  const activeModel = config.model.trim();
+  const savedList = (savedCustomModels[preset.id] ?? []).map((m) => m.trim()).filter(Boolean);
+  const customOnlySaved = savedList.filter((m) => !preset.models.includes(m));
+  const customSet = new Set(customOnlySaved);
+
+  const hasUserCustomModel =
+    preset.id === 'custom' &&
+    (customOnlySaved.length > 0 || (activeModel.length > 0 && !preset.models.includes(activeModel)));
+
+  const baseModels = hasUserCustomModel ? [] : preset.models;
+  const uniqueModels = Array.from(
+    new Set([...baseModels, ...customOnlySaved, ...(activeModel ? [activeModel] : [])]),
+  ).filter(Boolean);
+
+  const allModels = sortModelsByBrandOrder(uniqueModels, preset.id);
+  const needle = query.trim().toLowerCase();
+  const models = needle.length === 0
+    ? allModels
+    : allModels.filter(
+        (m) =>
+          m.toLowerCase().includes(needle) ||
+          formatAiModelDisplayName(m, preset.id).toLowerCase().includes(needle),
+      );
+
+  const badge = resolveProviderStatusBadge(preset, hasSavedKey, config.customBaseUrl);
+  return {
+    preset,
+    ready: badge.ready,
+    statusLabel: badge.label,
+    customSet,
+    totalModels: allModels.length,
+    models,
+  };
+}
 
 /**
  * Computes fixed viewport bounds for the chat model picker so it stays flush with

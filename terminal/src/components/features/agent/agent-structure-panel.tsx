@@ -8,6 +8,7 @@ import { getBrokerOffsetSec } from '@/lib/market/chart-time-utils';
 import { cn } from '@/lib/utils';
 import { useAgentStore } from '@/stores/agent-state';
 import { useDrawingStore } from '@/stores/drawing-state';
+import { toast } from '@/stores/toast-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { StructureReadoutCard } from './structure-readout-card';
 
@@ -71,8 +72,9 @@ export function AgentStructurePanel() {
     try {
       await navigator.clipboard.writeText(JSON.stringify(fresh, null, 2));
       setCopied(true);
+      toast.copy('Copied market context JSON', `${symbol} · ${timeframe}`);
       window.setTimeout(() => setCopied(false), 1600);
-    } catch { /* clipboard unavailable */ }
+    } catch { toast.error('Clipboard copy unavailable'); }
   };
 
   const handleCapturePng = async () => {

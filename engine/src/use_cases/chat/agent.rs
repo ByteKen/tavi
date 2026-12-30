@@ -1,28 +1,30 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use serde_json::{json, Value};
-use crate::adapters::llm::anthropic::stream_anthropic_turn;
-use crate::adapters::llm::gemini::stream_gemini_turn;
-use crate::adapters::llm::http::LlmStreamChunk;
-use crate::adapters::llm::openai::stream_openai_turn;
+use crate::adapters::llm::{
+    anthropic::stream_anthropic_turn, gemini::stream_gemini_turn, http::LlmStreamChunk,
+    native_search::{filter_chat_web_tools, supports_native_web_search},
+    openai::stream_openai_turn, openai_responses::stream_openai_responses_turn,
+    web_research::{execute_web_tool, web_tool_definitions},
+};
 use crate::adapters::mcp::server::McpDeps;
 use crate::adapters::mcp::tools::{handle_tool_call_with_source, tool_definitions};
-use crate::adapters::llm::web_research::{execute_web_tool, web_tool_definitions};
 use crate::domain::chat::{
-    resolve_effective_base_url, AiChatConfig, AiProviderId, ChatSendRequest, LlmMessage,
-    LlmTurnOutput, ReasoningEffort,
+    resolve_effective_base_url, AiChatConfig, AiProviderId, ChatSendRequest, LlmMessage, LlmTurnOutput, ReasoningEffort,
 };
 use crate::domain::market::ApiError;
 pub use crate::use_cases::chat::agent_prompts::build_chat_system_prompt;
-use crate::use_cases::chat::loop_tool::{execute_start_backtest_loop, start_backtest_loop_tool_definition, summarize_loop_args};
-use crate::use_cases::chat::plan_steps::{parse_plan_update, update_plan_tool_definition, ChatPlanStep};
-use crate::use_cases::chat::questions::{ask_user_questions_tool_definition, execute_ask_user_questions, PendingQuestionBroker};
-use crate::use_cases::chat::turn_guard::{
-    append_final_round_notice, apply_continuation_to_conversation, detect_incomplete_turn, format_update_plan_ack,
-    has_unclosed_code_fence, has_unfinished_plan_steps, normalize_tool_name, MAX_AUTO_CONTINUES,
+use crate::use_cases::chat::{
+    loop_tool::{execute_start_backtest_loop, start_backtest_loop_tool_definition, summarize_loop_args},
+    plan_steps::{parse_plan_update, update_plan_tool_definition, ChatPlanStep},
+    questions::{ask_user_questions_tool_definition, execute_ask_user_questions, PendingQuestionBroker},
+    turn_guard::{
+        append_final_round_notice, apply_continuation_to_conversation, detect_incomplete_turn, format_update_plan_ack,
+        has_unclosed_code_fence, has_unfinished_plan_steps, normalize_tool_name, MAX_AUTO_CONTINUES,
+    },
+    watch::{execute_suggest_watch, suggest_watch_tool_definition, summarize_watch_args},
+    web_guard::host_label,
 };
-use crate::use_cases::chat::watch::{execute_suggest_watch, suggest_watch_tool_definition, summarize_watch_args};
-use crate::use_cases::chat::web_guard::host_label;
 
 const MAX_TOOL_ROUNDS: usize = 16;
 const ALLOWED_TOOLS: &[&str] = &[
@@ -76,7 +78,8 @@ fn summarize_tool_args(name: &str, args: &Value, fallback_sym: &str, fallback_tf
 
 pub(crate) async fn invoke_provider_turn<F>(
     cfg: &AiChatConfig, base_url: &str, api_key: Option<&str>, system_prompt: &str,
-    messages: &[LlmMessage], tools: Option<&Value>, cancelled: &AtomicBool, on_delta: F,
+    messages: &[LlmMessage], tools: Option<&Value>, use_native_web_search: bool,
+    cancelled: &AtomicBool, on_delta: F,
 ) -> Result<LlmTurnOutput, ApiError>
 where
     F: FnMut(LlmStreamChunk<'_>),
@@ -84,17 +87,21 @@ where
     match cfg.provider {
         AiProviderId::Anthropic => {
             let key = api_key.ok_or_else(|| ApiError::new("AI_NO_KEY", "Add your Anthropic API key in Settings -> AI Chat."))?;
-            stream_anthropic_turn(cfg, base_url, key, system_prompt, messages, tools, cancelled, on_delta).await
+            stream_anthropic_turn(cfg, base_url, key, system_prompt, messages, tools, use_native_web_search, cancelled, on_delta).await
         }
         AiProviderId::Gemini => {
             let key = api_key.ok_or_else(|| ApiError::new("AI_NO_KEY", "Add your Google Gemini API key in Settings -> AI Chat."))?;
-            stream_gemini_turn(cfg, base_url, key, system_prompt, messages, tools, cancelled, on_delta).await
+            stream_gemini_turn(cfg, base_url, key, system_prompt, messages, tools, use_native_web_search, cancelled, on_delta).await
+        }
+        AiProviderId::Openai if use_native_web_search => {
+            let key = api_key.ok_or_else(|| ApiError::new("AI_NO_KEY", "Add your OpenAI API key in Settings -> AI Chat."))?;
+            stream_openai_responses_turn(cfg, base_url, key, system_prompt, messages, tools, true, cancelled, on_delta).await
         }
         _ => {
             if cfg.provider.requires_api_key() && api_key.is_none() {
                 return Err(ApiError::new("AI_NO_KEY", format!("Add your {} API key in Settings -> AI Chat.", cfg.provider.as_str())));
             }
-            stream_openai_turn(cfg, base_url, api_key, system_prompt, messages, tools, cancelled, on_delta).await
+            stream_openai_turn(cfg, base_url, api_key, system_prompt, messages, tools, use_native_web_search, cancelled, on_delta).await
         }
     }
 }
@@ -106,13 +113,14 @@ pub async fn run_chat_agent_turn<E: Fn(Value) + Send + Sync + 'static>(
     let emit = Arc::new(emit);
     let base_url = resolve_effective_base_url(&cfg)?;
     let system_prompt = build_chat_system_prompt(&cfg, &req);
+    let use_native_search = cfg.enable_tools && cfg.enable_web_search && supports_native_web_search(cfg.provider);
     let tools_val = cfg.enable_tools.then(|| {
         let mut list = tool_definitions().as_array().cloned().unwrap_or_default();
-        if cfg.enable_web_search { list.extend(web_tool_definitions()); }
-        list.push(ask_user_questions_tool_definition());
-        list.push(suggest_watch_tool_definition());
-        list.push(start_backtest_loop_tool_definition());
-        list.push(update_plan_tool_definition());
+        list.extend(filter_chat_web_tools(cfg.provider, cfg.enable_web_search, web_tool_definitions()));
+        list.extend([
+            ask_user_questions_tool_definition(), suggest_watch_tool_definition(),
+            start_backtest_loop_tool_definition(), update_plan_tool_definition(),
+        ]);
         Value::Array(list)
     });
 
@@ -125,20 +133,18 @@ pub async fn run_chat_agent_turn<E: Fn(Value) + Send + Sync + 'static>(
     }
     if conv.is_empty() { return Err(ApiError::new("AI_EMPTY_PROMPT", "Enter a message to send to the Chat Agent.")); }
 
-    let req_id = req.request_id.clone();
-    let mut active_plan: Option<Vec<ChatPlanStep>> = None;
-    let mut emitted_text = String::new();
-    let mut auto_continues = 0_u8;
+    let (req_id, mut active_plan, mut emitted_text, mut auto_continues) = (req.request_id.clone(), None::<Vec<ChatPlanStep>>, String::new(), 0_u8);
     for round in 0..MAX_TOOL_ROUNDS {
         if cancelled.load(Ordering::Relaxed) { return Err(ApiError::new("AI_CANCELLED", "Generation stopped.")); }
         let is_final_round = round + 1 == MAX_TOOL_ROUNDS;
         if is_final_round && round > 0 { append_final_round_notice(&mut conv); }
         let tools_arg = if !is_final_round { tools_val.as_ref() } else { None };
+        let native_search_arg = !is_final_round && use_native_search;
         let mut attempt = 0_u8;
         let turn = loop {
             let mut emitted_any = false;
             let res = invoke_provider_turn(
-                &cfg, &base_url, api_key.as_deref(), &system_prompt, &conv, tools_arg, &cancelled,
+                &cfg, &base_url, api_key.as_deref(), &system_prompt, &conv, tools_arg, native_search_arg, &cancelled,
                 |chunk| {
                     emitted_any = true;
                     match chunk {
@@ -182,12 +188,7 @@ pub async fn run_chat_agent_turn<E: Fn(Value) + Send + Sync + 'static>(
             let tool_name = normalize_tool_name(&tc.name).to_string();
             if tool_name == "update_plan" {
                 let text = match parse_plan_update(&tc.arguments) {
-                    Ok(parsed) => {
-                        emit(json!({ "requestId": req_id, "kind": "plan_update", "steps": parsed.steps, "focus": parsed.focus }));
-                        let ack = format_update_plan_ack(&parsed.steps);
-                        active_plan = Some(parsed.steps);
-                        ack
-                    }
+                    Ok(p) => { emit(json!({ "requestId": req_id, "kind": "plan_update", "steps": p.steps, "focus": p.focus })); let ack = format_update_plan_ack(&p.steps); active_plan = Some(p.steps); ack }
                     Err(err) => err,
                 };
                 conv.push(LlmMessage::ToolResult { call_id: tc.id, name: tool_name, text, image_base64: None });
@@ -197,23 +198,13 @@ pub async fn run_chat_agent_turn<E: Fn(Value) + Send + Sync + 'static>(
             emit(json!({ "requestId": req_id, "kind": "tool_start", "callId": tc.id, "name": tool_name, "summary": summary }));
 
             let tool_started = std::time::Instant::now();
-            let (text, img, ok, custom_summary) = if tool_name == "ask_user_questions" {
-                let (t, sum, success) = execute_ask_user_questions(&questions, &req_id, &tc.id, &tc.arguments, &cancelled, emit.as_ref()).await?;
-                (t, None, success, Some(sum))
-            } else if tool_name == "suggest_watch" {
-                let (t, sum, success) = execute_suggest_watch(&req_id, &tc.id, &tc.arguments, &req.symbol, &req.timeframe, emit.as_ref());
-                (t, None, success, Some(sum))
-            } else if tool_name == "start_backtest_loop" {
-                let (t, sum, success) = execute_start_backtest_loop(&req_id, &tc.id, &tc.arguments, &req.symbol, &req.timeframe, emit.as_ref());
-                (t, None, success, Some(sum))
-            } else if ALLOWED_TOOLS.contains(&tool_name.as_str()) {
-                let (t, i, success) = extract_tool_result_parts(&handle_tool_call_with_source(&deps, &tool_name, &tc.arguments, req.chart_tz_offset_min, "ai-chat").await);
-                (t, i, success, None)
-            } else if cfg.enable_web_search && WEB_TOOLS.contains(&tool_name.as_str()) {
-                let (body, success) = execute_web_tool(&tool_name, &tc.arguments).await;
-                (body, None, success, None)
-            } else {
-                (format!("Tool '{}' is not permitted in Tavi read-only mode.", tool_name), None, false, None)
+            let (text, img, ok, custom_summary) = match tool_name.as_str() {
+                "ask_user_questions" => { let (t, s, ok) = execute_ask_user_questions(&questions, &req_id, &tc.id, &tc.arguments, &cancelled, emit.as_ref()).await?; (t, None, ok, Some(s)) }
+                "suggest_watch" => { let (t, s, ok) = execute_suggest_watch(&req_id, &tc.id, &tc.arguments, &req.symbol, &req.timeframe, emit.as_ref()); (t, None, ok, Some(s)) }
+                "start_backtest_loop" => { let (t, s, ok) = execute_start_backtest_loop(&req_id, &tc.id, &tc.arguments, &req.symbol, &req.timeframe, emit.as_ref()); (t, None, ok, Some(s)) }
+                n if ALLOWED_TOOLS.contains(&n) => { let (t, i, ok) = extract_tool_result_parts(&handle_tool_call_with_source(&deps, n, &tc.arguments, req.chart_tz_offset_min, "ai-chat").await); (t, i, ok, None) }
+                n if cfg.enable_web_search && WEB_TOOLS.contains(&n) => { let (b, ok) = execute_web_tool(n, &tc.arguments).await; (b, None, ok, None) }
+                _ => (format!("Tool '{}' is not permitted in Tavi read-only mode.", tool_name), None, false, None),
             };
             let duration_ms = tool_started.elapsed().as_millis() as u64;
             if tool_name == "propose_ghost_setup" && ok {
@@ -243,7 +234,7 @@ pub async fn test_provider_connection(mut cfg: AiChatConfig, api_key: Option<Str
     cfg.max_tokens = 32; cfg.reasoning_effort = ReasoningEffort::Auto;
     let started = std::time::Instant::now(); let cancelled = AtomicBool::new(false);
     let msgs = vec![LlmMessage::User { text: "Reply with OK".into(), image_base64: None }];
-    let out = invoke_provider_turn(&cfg, &base_url, api_key.as_deref(), "Reply briefly with OK.", &msgs, None, &cancelled, |_| {}).await?;
+    let out = invoke_provider_turn(&cfg, &base_url, api_key.as_deref(), "Reply briefly with OK.", &msgs, None, false, &cancelled, |_| {}).await?;
     let preview: String = out.text.trim().chars().take(60).collect();
     Ok((started.elapsed().as_millis() as u64, if preview.is_empty() { "OK".into() } else { preview }))
 }

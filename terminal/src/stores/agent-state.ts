@@ -52,6 +52,7 @@ interface AgentStore {
     revealEntries?: Record<string, DrawingRevealEntry>,
   ) => void;
   replayChartPlan: (liveItems?: readonly DrawingItem[]) => void;
+  applyRemoteReveal: (reveal: DrawingRevealState | null) => void;
   finishReveal: () => void;
   detachChartPlan: () => void;
   pushTrigger: (ev: AgentTriggerEvent) => void;
@@ -125,7 +126,7 @@ export const useAgentStore = create<AgentStore>((set) => ({
         planReveal: revealEntries
           ? {
               seq,
-              startedAtMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+              startedAtMs: Date.now(),
               entries: revealEntries,
               totalMs: computeRevealTotalMs(revealEntries),
             }
@@ -141,11 +142,24 @@ export const useAgentStore = create<AgentStore>((set) => ({
         revealSeq: seq,
         planReveal: {
           seq,
-          startedAtMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+          startedAtMs: Date.now(),
           entries,
           totalMs: computeRevealTotalMs(entries),
         },
       };
+    }),
+  applyRemoteReveal: (reveal) =>
+    set((s) => {
+      if (!reveal) return s.planReveal ? { planReveal: null } : s;
+      if (
+        s.planReveal &&
+        s.planReveal.startedAtMs === reveal.startedAtMs &&
+        s.planReveal.totalMs === reveal.totalMs
+      ) {
+        return s;
+      }
+      const seq = s.revealSeq + 1;
+      return { revealSeq: seq, planReveal: { ...reveal, seq } };
     }),
   finishReveal: () => set((s) => (s.planReveal ? { planReveal: null } : s)),
   detachChartPlan: () => set({ activeChartPlan: null, activePlanDrawingIds: [], planReveal: null }),

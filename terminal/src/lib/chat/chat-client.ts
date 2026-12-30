@@ -1,4 +1,4 @@
-import { isTauriRuntime } from '@/lib/bridge/mt5-client';
+import { isTauriRuntime, tauriInvoke as call } from '@/lib/tauri-ipc';
 import { DEFAULT_AI_CONFIG, FALLBACK_PROVIDER_PRESETS } from './chat.types';
 import type {
   AiChatConfig,
@@ -9,11 +9,6 @@ import type {
   ChatQuestionSubmission,
   ChatStreamEvent,
 } from './chat.types';
-
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
-}
 
 export interface SendChatPayload {
   requestId: string;

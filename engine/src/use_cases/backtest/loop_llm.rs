@@ -173,7 +173,7 @@ where
     if cfg.max_tokens > 0 { cfg.max_tokens = cfg.max_tokens.max(6_144); }
     let mut msgs = vec![LlmMessage::User { text: build_loop_user_prompt(req), image_base64: None }];
     let out = invoke_provider_turn(
-        &cfg, &base_url, api_key.as_deref(), LOOP_SYSTEM_PROMPT, &msgs, None, cancelled, &mut on_delta,
+        &cfg, &base_url, api_key.as_deref(), LOOP_SYSTEM_PROMPT, &msgs, None, false, cancelled, &mut on_delta,
     )
     .await?;
     if let Ok(parsed) = parse_loop_proposal(&out.text, req.iteration) {
@@ -190,7 +190,7 @@ where
         image_base64: None,
     });
     let retry = invoke_provider_turn(
-        &cfg, &base_url, api_key.as_deref(), LOOP_SYSTEM_PROMPT, &msgs, None, cancelled, &mut on_delta,
+        &cfg, &base_url, api_key.as_deref(), LOOP_SYSTEM_PROMPT, &msgs, None, false, cancelled, &mut on_delta,
     )
     .await?;
     parse_loop_proposal(&retry.text, req.iteration).map_err(|err| {

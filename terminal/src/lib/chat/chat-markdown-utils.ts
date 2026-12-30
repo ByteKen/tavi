@@ -22,7 +22,16 @@ export function stripLeakedToolMarkup(text: string): string {
 
 export function sanitizeHttpUrl(raw: string): string | null {
   const trimmed = raw.trim().replace(/[.,;:!?)\]]+$/, '');
-  return SAFE_URL_RE.test(trimmed) ? trimmed : null;
+  if (!SAFE_URL_RE.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    // Block `https://trusted.com@evil.com` userinfo spoofing and empty hosts.
+    if (parsed.username || parsed.password || !parsed.hostname) return null;
+    return trimmed;
+  } catch {
+    return null;
+  }
 }
 
 function splitTableRow(line: string): string[] {

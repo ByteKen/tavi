@@ -1,14 +1,17 @@
 use std::sync::atomic::AtomicBool;
 use serde_json::{json, Value};
 use crate::adapters::llm::http::{
-    build_http_client, consume_sse_data, format_provider_http_error, LlmStreamChunk,
+    build_http_client, consume_sse_data, format_provider_http_error, read_capped_error_body, LlmStreamChunk,
 };
-use crate::domain::chat::{AiChatConfig, LlmMessage, LlmToolCall, LlmTurnOutput};
+use crate::adapters::llm::native_search::{
+    gemini_google_search_tool, gemini_multi_tool_rejected, SourceCollector,
+};
+use crate::domain::chat::{validate_gemini_model_id, AiChatConfig, LlmMessage, LlmToolCall, LlmTurnOutput};
 use crate::domain::market::ApiError;
 
-fn build_gemini_tools(mcp_tools: &Value) -> Vec<Value> {
+fn build_gemini_tools(mcp_tools: Option<&Value>, use_native_web_search: bool) -> (Vec<Value>, bool) {
     let decls: Vec<Value> = mcp_tools
-        .as_array()
+        .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
                 .map(|t| {
@@ -21,7 +24,15 @@ fn build_gemini_tools(mcp_tools: &Value) -> Vec<Value> {
                 .collect()
         })
         .unwrap_or_default();
-    if decls.is_empty() { Vec::new() } else { vec![json!({ "functionDeclarations": decls })] }
+    let has_fn_decls = !decls.is_empty();
+    let mut tools = Vec::new();
+    if has_fn_decls {
+        tools.push(json!({ "functionDeclarations": decls }));
+    }
+    if use_native_web_search {
+        tools.push(gemini_google_search_tool());
+    }
+    (tools, has_fn_decls)
 }
 
 fn build_gemini_contents(messages: &[LlmMessage]) -> Vec<Value> {
@@ -74,27 +85,13 @@ fn build_gemini_contents(messages: &[LlmMessage]) -> Vec<Value> {
     out
 }
 
-pub async fn stream_gemini_turn<F>(
+pub(crate) fn build_gemini_request_body(
     cfg: &AiChatConfig,
-    base_url: &str,
-    api_key: &str,
     system_prompt: &str,
     messages: &[LlmMessage],
     mcp_tools: Option<&Value>,
-    cancelled: &AtomicBool,
-    mut on_delta: F,
-) -> Result<LlmTurnOutput, ApiError>
-where
-    F: FnMut(LlmStreamChunk<'_>),
-{
-    let client = build_http_client()?;
-    let model = cfg.model.trim().trim_start_matches("models/");
-    let url = format!(
-        "{}/models/{}:streamGenerateContent?alt=sse",
-        base_url.trim_end_matches('/'),
-        model
-    );
-
+    use_native_web_search: bool,
+) -> (Value, bool) {
     let mut gen_cfg = json!({ "temperature": cfg.temperature });
     if let Some(tok) = cfg.reasoning_effort.effective_max_tokens(cfg.max_tokens) {
         gen_cfg["maxOutputTokens"] = json!(tok);
@@ -107,14 +104,37 @@ where
         "contents": build_gemini_contents(messages),
         "generationConfig": gen_cfg,
     });
-    if let Some(tools) = mcp_tools {
-        let defs = build_gemini_tools(tools);
-        if !defs.is_empty() {
-            body["tools"] = Value::Array(defs);
-        }
+    let (defs, has_fn_decls) = build_gemini_tools(mcp_tools, use_native_web_search);
+    if !defs.is_empty() {
+        body["tools"] = Value::Array(defs);
     }
+    (body, has_fn_decls)
+}
 
-    let resp = client
+pub async fn stream_gemini_turn<F>(
+    cfg: &AiChatConfig,
+    base_url: &str,
+    api_key: &str,
+    system_prompt: &str,
+    messages: &[LlmMessage],
+    mcp_tools: Option<&Value>,
+    use_native_web_search: bool,
+    cancelled: &AtomicBool,
+    mut on_delta: F,
+) -> Result<LlmTurnOutput, ApiError>
+where
+    F: FnMut(LlmStreamChunk<'_>),
+{
+    let client = build_http_client()?;
+    let model = validate_gemini_model_id(&cfg.model)?;
+    let url = format!(
+        "{}/models/{}:streamGenerateContent?alt=sse",
+        base_url.trim_end_matches('/'),
+        model
+    );
+    let (body, has_fn_decls) = build_gemini_request_body(cfg, system_prompt, messages, mcp_tools, use_native_web_search);
+
+    let mut resp = client
         .post(&url)
         .header("Content-Type", "application/json")
         .header("x-goog-api-key", api_key)
@@ -125,12 +145,30 @@ where
 
     if !resp.status().is_success() {
         let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(format_provider_http_error("Gemini", status, &text));
+        let text = read_capped_error_body(resp).await;
+        if use_native_web_search && has_fn_decls && gemini_multi_tool_rejected(status, &text) {
+            let (fallback_body, _) = build_gemini_request_body(cfg, system_prompt, messages, mcp_tools, false);
+            resp = client
+                .post(&url)
+                .header("Content-Type", "application/json")
+                .header("x-goog-api-key", api_key)
+                .json(&fallback_body)
+                .send()
+                .await
+                .map_err(|e| ApiError::new("AI_NETWORK", format!("Could not reach Gemini: {e}")))?;
+            if !resp.status().is_success() {
+                let retry_status = resp.status();
+                let retry_text = read_capped_error_body(resp).await;
+                return Err(format_provider_http_error("Gemini", retry_status, &retry_text));
+            }
+        } else {
+            return Err(format_provider_http_error("Gemini", status, &text));
+        }
     }
 
     let mut full_text = String::new();
     let mut tool_calls: Vec<LlmToolCall> = Vec::new();
+    let mut sources = SourceCollector::default();
     let mut call_seq: usize = 0;
     let mut finish_reason: Option<String> = None;
 
@@ -139,6 +177,7 @@ where
         if let Some(err_msg) = v.pointer("/error/message").and_then(Value::as_str) {
             return Err(ApiError::new("AI_STREAM_ERROR", err_msg.to_string()));
         }
+        sources.collect_gemini_grounding(&v);
         if let Some(reason) = v.pointer("/candidates/0/finishReason").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             finish_reason = Some(reason.to_string());
         }
@@ -172,5 +211,11 @@ where
     })
     .await?;
 
+    if tool_calls.is_empty() {
+        if let Some(footer) = sources.format_footer_if_unlinked(&full_text) {
+            full_text.push_str(&footer);
+            on_delta(LlmStreamChunk::Text(&footer));
+        }
+    }
     Ok(LlmTurnOutput { text: full_text, tool_calls, finish_reason })
 }

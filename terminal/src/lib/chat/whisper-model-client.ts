@@ -1,4 +1,4 @@
-import { isTauriRuntime } from '@/lib/bridge/mt5-client';
+import { isTauriRuntime, tauriInvoke as call } from '@/lib/tauri-ipc';
 
 export interface WhisperModelStatus {
   installed: boolean;
@@ -23,11 +23,6 @@ const FALLBACK_STATUS: WhisperModelStatus = {
   installedBytes: 0,
   baseUrl: 'http://tavi-model.localhost/',
 };
-
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
-}
 
 export const whisperModelClient = {
   isNative: isTauriRuntime,

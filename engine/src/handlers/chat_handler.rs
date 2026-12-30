@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use serde_json::json;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use crate::adapters::data_api::mtf_source::MtfApiSource;
 use crate::adapters::llm::config_store::{
     build_settings_response, delete_provider_api_key, load_ai_config, load_provider_api_key,
@@ -84,10 +84,14 @@ pub fn save_ai_chat_config(
 
 #[tauri::command]
 pub async fn save_ai_api_key(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     provider: AiProviderId,
     api_key: String,
 ) -> Result<AiProviderKeyStatus, ApiError> {
+    if window.label() != "main" {
+        return Err(ApiError::new("FORBIDDEN_WINDOW", "API keys can only be modified from the main window."));
+    }
     let creds = Arc::clone(&state.credentials);
     tokio::task::spawn_blocking(move || save_provider_api_key(creds.as_ref(), provider, &api_key))
         .await
@@ -96,9 +100,13 @@ pub async fn save_ai_api_key(
 
 #[tauri::command]
 pub async fn delete_ai_api_key(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     provider: AiProviderId,
 ) -> Result<AiProviderKeyStatus, ApiError> {
+    if window.label() != "main" {
+        return Err(ApiError::new("FORBIDDEN_WINDOW", "API keys can only be modified from the main window."));
+    }
     let creds = Arc::clone(&state.credentials);
     tokio::task::spawn_blocking(move || delete_provider_api_key(creds.as_ref(), provider))
         .await

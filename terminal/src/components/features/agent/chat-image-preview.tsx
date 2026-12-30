@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { RotateCw, X } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import { ImageLightboxModal } from '@/components/shared/image-lightbox-modal';
 import type { AttachedChatImage } from '@/lib/chat/chat.types';
 
 interface ChatImagePreviewProps {
@@ -11,15 +11,6 @@ interface ChatImagePreviewProps {
 
 export function ChatImagePreview({ image, onRetakeChart, onRemove }: ChatImagePreviewProps) {
   const [zoomOpen, setZoomOpen] = useState(false);
-
-  useEffect(() => {
-    if (!zoomOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setZoomOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [zoomOpen]);
 
   return (
     <>
@@ -33,7 +24,7 @@ export function ChatImagePreview({ image, onRetakeChart, onRemove }: ChatImagePr
           <img
             src={image.dataUrl}
             alt={image.name}
-            className="h-10 w-[72px] shrink-0 rounded-[3px] border border-line bg-void object-cover hover:border-white/60"
+            className="h-10 w-[72px] shrink-0 rounded-[3px] border border-line bg-void object-cover transition-colors hover:border-white/60"
           />
           <div className="min-w-0">
             <div className="truncate font-num text-[9.5px] font-medium text-ink">{image.name}</div>
@@ -66,38 +57,14 @@ export function ChatImagePreview({ image, onRetakeChart, onRemove }: ChatImagePr
         </div>
       </div>
 
-      <AnimatePresence>
-        {zoomOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setZoomOpen(false)}
-            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-6 backdrop-blur-xs cursor-zoom-out"
-          >
-            <motion.div
-              initial={{ scale: 0.96, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.96, opacity: 0 }}
-              transition={{ duration: 0.14 }}
-              onClick={(e) => e.stopPropagation()}
-              className="relative max-h-[85vh] max-w-[85vw] overflow-hidden rounded-[8px] border border-line bg-surface-deep shadow-2xl cursor-default"
-            >
-              <div className="flex items-center justify-between border-b border-line px-3 py-1.5 font-num text-[10px] text-ink-secondary">
-                <span>{image.name}</span>
-                <button
-                  type="button"
-                  onClick={() => setZoomOpen(false)}
-                  className="rounded-[3px] p-0.5 text-ink-muted hover:bg-hover hover:text-ink cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <img src={image.dataUrl} alt={image.name} className="max-h-[78vh] w-auto max-w-full object-contain" />
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <ImageLightboxModal
+        image={zoomOpen ? {
+          src: image.dataUrl,
+          title: image.name,
+          subtitle: image.width && image.height ? `${image.width}×${image.height}` : undefined,
+        } : null}
+        onClose={() => setZoomOpen(false)}
+      />
     </>
   );
 }

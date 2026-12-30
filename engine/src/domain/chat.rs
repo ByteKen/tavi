@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use crate::domain::market::ApiError;
 pub use super::chat_presets::{provider_presets, ActiveChatSkill, ProviderPreset, ReasoningEffort};
+pub use super::chat_url::{resolve_effective_base_url, validate_base_url, validate_gemini_model_id};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -194,54 +194,12 @@ pub struct LlmTurnOutput {
     pub finish_reason: Option<String>,
 }
 
-/// Masks an API key into a safe display hint (never reveals the full secret).
+/// Masks an API key into a minimal trailing display hint (reveals at most the last 4 characters).
 pub fn mask_api_key(raw: &str) -> String {
     let chars: Vec<char> = raw.trim().chars().collect();
     if chars.len() <= 8 {
         return "••••".into();
     }
-    let prefix: String = chars.iter().take(4).collect();
     let suffix: String = chars.iter().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
-    format!("{prefix}…{suffix}")
-}
-
-/// Enforces HTTPS for remote providers and allows HTTP strictly for local loopback hosts (Ollama/LM Studio).
-pub fn validate_base_url(raw: &str) -> Result<String, ApiError> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
-        return Err(ApiError::new("AI_INVALID_URL", "Provider Base URL cannot be empty."));
-    }
-    if trimmed.chars().any(char::is_control) {
-        return Err(ApiError::new("AI_INVALID_URL", "Base URL contains invalid characters."));
-    }
-    if trimmed.starts_with("https://") {
-        return Ok(trimmed.to_string());
-    }
-    if let Some(rest) = trimmed.strip_prefix("http://") {
-        let host = rest.split('/').next().unwrap_or("");
-        let is_local = host == "localhost"
-            || host.starts_with("localhost:")
-            || host == "127.0.0.1"
-            || host.starts_with("127.0.0.1:")
-            || host == "[::1]"
-            || host.starts_with("[::1]:");
-        if is_local {
-            return Ok(trimmed.to_string());
-        }
-        return Err(ApiError::new(
-            "AI_INSECURE_URL",
-            "Remote AI endpoints must use https:// (http:// is allowed only for localhost / 127.0.0.1).",
-        ));
-    }
-    Err(ApiError::new("AI_INVALID_URL", "Base URL must start with https:// (or http://localhost for local models)."))
-}
-
-pub fn resolve_effective_base_url(cfg: &AiChatConfig) -> Result<String, ApiError> {
-    let custom = cfg.custom_base_url.trim();
-    let chosen = if !custom.is_empty() && matches!(cfg.provider, AiProviderId::Ollama | AiProviderId::Custom) {
-        custom
-    } else {
-        cfg.provider.default_base_url()
-    };
-    validate_base_url(chosen)
+    format!("••••{suffix}")
 }

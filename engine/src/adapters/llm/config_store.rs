@@ -1,14 +1,16 @@
 use std::path::Path;
+use crate::adapters::platform::crypto_util::write_private_file_atomic;
 use crate::domain::chat::{
     default_chat_temperature, mask_api_key, migrate_retired_model, provider_presets,
     resolve_effective_base_url, AiChatConfig, AiChatSettingsResponse, AiProviderId,
     AiProviderKeyStatus,
 };
 use crate::domain::market::ApiError;
-use crate::ports::secrets::CredentialStorePort;
+use crate::ports::secrets::{CredentialNamespace, CredentialStorePort};
 
 const CONFIG_FILE_NAME: &str = "ai_chat_config.json";
-const VAULT_SERVER_NAMESPACE: &str = "AI_PROVIDER";
+const VAULT_SCOPE: &str = "provider";
+const LEGACY_VAULT_SCOPE: &str = "AI_PROVIDER";
 
 /// Enforces managed defaults for settings hidden from the UI so legacy config files
 /// cannot trap users with disabled tools, token caps, or noisy temperature.
@@ -40,11 +42,10 @@ pub fn save_ai_config(app_dir: &Path, mut cfg: AiChatConfig) -> Result<AiChatCon
     normalize_managed_defaults(&mut cfg);
     let _ = resolve_effective_base_url(&cfg)?;
 
-    let _ = std::fs::create_dir_all(app_dir);
     let path = app_dir.join(CONFIG_FILE_NAME);
     let json = serde_json::to_string_pretty(&cfg)
         .map_err(|e| ApiError::new("AI_CONFIG_SERIALIZE", format!("Failed to serialize AI config: {e}")))?;
-    std::fs::write(&path, json)
+    write_private_file_atomic(&path, json.as_bytes())
         .map_err(|e| ApiError::new("AI_CONFIG_WRITE", format!("Failed to write AI config: {e}")))?;
     Ok(cfg)
 }
@@ -61,7 +62,8 @@ pub fn save_provider_api_key(
     if key.chars().any(char::is_control) {
         return Err(ApiError::new("AI_INVALID_KEY", "API key contains invalid control characters."));
     }
-    creds.save_password(VAULT_SERVER_NAMESPACE, provider.as_str(), key)?;
+    creds.save_secret(CredentialNamespace::AiProvider, VAULT_SCOPE, provider.as_str(), key)?;
+    let _ = creds.delete_secret(CredentialNamespace::LegacyProviderCompat, LEGACY_VAULT_SCOPE, provider.as_str());
     Ok(AiProviderKeyStatus {
         provider,
         configured: true,
@@ -73,15 +75,33 @@ pub fn load_provider_api_key(
     creds: &dyn CredentialStorePort,
     provider: AiProviderId,
 ) -> Result<Option<String>, ApiError> {
-    let found = creds.load_password(VAULT_SERVER_NAMESPACE, provider.as_str())?;
-    Ok(found.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+    if let Some(found) = creds
+        .load_secret(CredentialNamespace::AiProvider, VAULT_SCOPE, provider.as_str())?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(found));
+    }
+    // One-time transparent migration from pre-namespace vault entries.
+    if let Some(legacy) = creds
+        .load_secret(CredentialNamespace::LegacyProviderCompat, LEGACY_VAULT_SCOPE, provider.as_str())?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        if creds.save_secret(CredentialNamespace::AiProvider, VAULT_SCOPE, provider.as_str(), &legacy).is_ok() {
+            let _ = creds.delete_secret(CredentialNamespace::LegacyProviderCompat, LEGACY_VAULT_SCOPE, provider.as_str());
+        }
+        return Ok(Some(legacy));
+    }
+    Ok(None)
 }
 
 pub fn delete_provider_api_key(
     creds: &dyn CredentialStorePort,
     provider: AiProviderId,
 ) -> Result<AiProviderKeyStatus, ApiError> {
-    creds.delete_password(VAULT_SERVER_NAMESPACE, provider.as_str())?;
+    creds.delete_secret(CredentialNamespace::AiProvider, VAULT_SCOPE, provider.as_str())?;
+    let _ = creds.delete_secret(CredentialNamespace::LegacyProviderCompat, LEGACY_VAULT_SCOPE, provider.as_str());
     Ok(AiProviderKeyStatus {
         provider,
         configured: false,

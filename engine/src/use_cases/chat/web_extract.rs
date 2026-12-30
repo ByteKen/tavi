@@ -124,19 +124,35 @@ fn extract_tag(src: &str, tag: &str) -> Option<String> {
     None
 }
 
+/// Linear single-pass stripper for non-article HTML containers (`script`, `style`, `svg`, etc.).
 fn strip_ignored_blocks(html: &str) -> String {
-    let mut current = html.to_string();
-    for tag in ["script", "style", "noscript", "svg", "iframe", "nav", "footer", "aside"] {
-        let open = format!("<{tag}");
-        let close = format!("</{tag}>");
-        loop {
-            let lower = current.to_ascii_lowercase();
-            let Some(start) = lower.find(&open) else { break; };
-            let end = lower[start..].find(&close).map(|e| start + e + close.len()).unwrap_or(current.len());
-            current.replace_range(start..end, " ");
+    const IGNORED: &[(&str, &str)] = &[
+        ("script", "</script>"), ("style", "</style>"), ("noscript", "</noscript>"),
+        ("svg", "</svg>"), ("iframe", "</iframe>"), ("nav", "</nav>"),
+        ("footer", "</footer>"), ("aside", "</aside>"),
+    ];
+    let lower = html.to_ascii_lowercase();
+    let lb = lower.as_bytes();
+    let mut out = String::with_capacity(html.len());
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find('<') {
+        let lt = pos + rel;
+        out.push_str(&html[pos..lt]);
+        let after = &lower[lt + 1..];
+        let matched = IGNORED.iter().find(|(tag, _)| {
+            after.starts_with(tag)
+                && matches!(lb.get(lt + 1 + tag.len()).copied(), Some(b'>' | b' ' | b'\t' | b'\r' | b'\n' | b'/'))
+        });
+        if let Some((_, close)) = matched {
+            out.push(' ');
+            pos = lower[lt..].find(close).map(|e| lt + e + close.len()).unwrap_or(html.len());
+        } else {
+            out.push('<');
+            pos = lt + 1;
         }
     }
-    current
+    out.push_str(&html[pos..]);
+    out
 }
 
 fn html_to_lines(html: &str) -> String {

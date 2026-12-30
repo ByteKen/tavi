@@ -6,6 +6,7 @@ import { extractStreamingCodePreview, stripOpenTrailingCodeFence } from '@/lib/c
 import { parseFollowUpSuggestions } from '@/lib/chat/chat-followup-utils';
 import { parseMessageBlocks } from '@/lib/chat/chat.types';
 import { cn } from '@/lib/utils';
+import { toast } from '@/stores/toast-state';
 import { AiModelAvatar } from './ai-model-avatar';
 import { ChatActivityTimeline } from './chat-activity-timeline';
 import { ChatFollowUpChips } from './chat-followup-chips';
@@ -89,7 +90,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   const canShowFollowUps = willRenderFollowUps && !isRevealing;
 
   const handleCopyMessage = async () => {
-    try { await navigator.clipboard.writeText(visibleMessageText); setCopiedMsg(true); window.setTimeout(() => setCopiedMsg(false), 1400); } catch { /* clipboard unavailable */ }
+    try { await navigator.clipboard.writeText(visibleMessageText); setCopiedMsg(true); toast.copy('Copied message'); window.setTimeout(() => setCopiedMsg(false), 1400); } catch { toast.error('Clipboard copy unavailable'); }
   };
   const handleQuote = () => {
     if (!onQuoteReply || !visibleMessageText.trim()) return;

@@ -2,13 +2,18 @@ import type { AttachedChatImage } from './chat.types';
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const MAX_DIMENSION_PX = 1600;
+const ALLOWED_RASTER_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
+function isAllowedRasterImage(mime: string): boolean {
+  return ALLOWED_RASTER_MIMES.has(mime.toLowerCase());
+}
 
 export function extractImageFileFromTransfer(dt: DataTransfer | null | undefined): File | null {
   if (!dt) return null;
   if (dt.items) {
     for (let i = 0; i < dt.items.length; i += 1) {
       const item = dt.items[i];
-      if (item.kind === 'file' && item.type.startsWith('image/')) {
+      if (item.kind === 'file' && isAllowedRasterImage(item.type)) {
         const file = item.getAsFile();
         if (file) return file;
       }
@@ -17,19 +22,19 @@ export function extractImageFileFromTransfer(dt: DataTransfer | null | undefined
   if (dt.files) {
     for (let i = 0; i < dt.files.length; i += 1) {
       const file = dt.files[i];
-      if (file.type.startsWith('image/')) return file;
+      if (isAllowedRasterImage(file.type)) return file;
     }
   }
   return null;
 }
 
 /**
- * Converts any uploaded, pasted, or dropped image file into a clean PNG data URL
- * (clamped to MAX_DIMENSION_PX) so all vision providers accept it uniformly.
+ * Converts any uploaded, pasted, or dropped raster image file into a clean PNG data URL
+ * (clamped to MAX_DIMENSION_PX) so all vision providers accept it uniformly (SVG rejected).
  */
 export async function imageFileToPngAttachment(file: File): Promise<AttachedChatImage> {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Only image files (PNG, JPG, WebP, GIF) can be attached.');
+  if (!isAllowedRasterImage(file.type)) {
+    throw new Error('Only raster image files (PNG, JPG, WebP, GIF) can be attached.');
   }
   if (file.size > MAX_FILE_BYTES) {
     throw new Error('Image is too large (max 15 MB).');
