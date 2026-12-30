@@ -9,6 +9,7 @@ import {
 } from '@/lib/market/market-series-utils';
 import { tickBus } from '@/lib/market/tick-bus';
 import { clearSavedPriceRange, saveChartViewport } from '@/lib/persistence/chart-state-storage';
+import { publishChartCrosshairPrice } from '@/stores/chart-order-stage-state';
 import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
 import { useDataSourceStore } from '@/stores/data-source-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
@@ -121,6 +122,18 @@ export function usePriceAxisUx({
     const timer = window.setInterval(syncPriceBadge, 250);
 
     const getMainPaneH = () => chart.panes()[0]?.getHeight() ?? Math.max(40, el.clientHeight - TIME_AXIS_H);
+    const onCrosshairMove = (param: { point?: { x: number; y: number }; paneIndex?: number }) => {
+      const paneH = getMainPaneH();
+      const onMain = param.point !== undefined && (param.paneIndex === undefined || param.paneIndex === 0) && param.point.y >= 0 && param.point.y <= paneH;
+      if (!onMain || !param.point) { publishChartCrosshairPrice(null); return; }
+      const raw = series.coordinateToPrice(param.point.y);
+      if (raw === null || !Number.isFinite(Number(raw)) || Number(raw) <= 0) { publishChartCrosshairPrice(null); return; }
+      publishChartCrosshairPrice({
+        symbol, price: Number(raw), y: param.point.y, paneHeight: paneH, axisWidth: Math.max(52, priceScale.width()),
+      });
+    };
+    chart.subscribeCrosshairMove(onCrosshairMove);
+
     const isOverPriceAxis = (clientX: number, clientY: number): boolean => {
       const rect = el.getBoundingClientRect();
       const x = clientX - rect.left;
@@ -170,6 +183,8 @@ export function usePriceAxisUx({
     el.addEventListener('dblclick', onDblClick);
 
     return () => {
+      try { chart.unsubscribeCrosshairMove(onCrosshairMove); } catch { /* disposed */ }
+      publishChartCrosshairPrice(null);
       unsubTick();
       unsubDs();
       unsubOffset();

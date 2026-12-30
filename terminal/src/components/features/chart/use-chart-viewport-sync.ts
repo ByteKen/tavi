@@ -5,6 +5,7 @@ import { canLoadMoreHistory, loadMoreMarketHistory } from '@/lib/market/market-h
 import { clearSavedPriceRange, isPriceRangePlausible, saveChartViewport } from '@/lib/persistence/chart-state-storage';
 import { useBacktestStore } from '@/stores/backtest-state';
 import { getEffectiveChartBars, useReplayStore } from '@/stores/replay-state';
+import { useTradeReviewStore } from '@/stores/trade-review-actions';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { captureChartViewport, computeVisibleBarsPriceRange, readVisiblePriceRange } from './chart-viewport-utils';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
@@ -22,6 +23,8 @@ interface UseChartViewportSyncParams {
   hasBars: boolean;
   panMode: ChartPanMode;
   resetSeq: number;
+  isActivePane?: boolean;
+  viewportRestoredRef?: React.MutableRefObject<string | null>;
   glideToLogicalRange?: GlideToLogicalRangeFn;
 }
 
@@ -37,11 +40,14 @@ export function useChartViewportSync({
   hasBars,
   panMode,
   resetSeq,
+  isActivePane = true,
+  viewportRestoredRef,
   glideToLogicalRange,
 }: UseChartViewportSyncParams): void {
   const prevResetRef = useRef(resetSeq);
   const prevModeRef = useRef<ChartPanMode>(panMode);
   const modeRef = useRef<ChartPanMode>(panMode);
+  const lastHandledJumpRef = useRef<string | null>(null);
   modeRef.current = panMode;
 
   const getPaneHeight = () => {
@@ -65,11 +71,13 @@ export function useChartViewportSync({
 
     const persistNow = (forceIncludePrice?: boolean) => {
       if (useReplayStore.getState().status !== 'idle') return;
+      if (viewportRestoredRef && viewportRestoredRef.current !== `${symbol}:${timeframe}`) return;
+      const bars = getMarketDataset(symbol, timeframe).bars;
+      if (bars.length === 0) return;
       try {
         const isFree = forceIncludePrice ?? (modeRef.current === 'free' || ps.options().autoScale === false);
         const snap = captureChartViewport(chart, series, getPaneHeight(), isFree, futureBarCount(timeframe));
-        if (!snap) return;
-        const bars = getMarketDataset(symbol, timeframe).bars;
+        if (!snap || !snap.timeRange) return;
         if (snap.priceRange && !isPriceRangePlausible(snap.priceRange, bars)) {
           snap.priceRange = null;
         }
@@ -163,7 +171,7 @@ export function useChartViewportSync({
   useEffect(() => {
     if (resetSeq === prevResetRef.current) return;
     prevResetRef.current = resetSeq;
-    if (!chart || !series || !hasBars) return;
+    if (!isActivePane || !chart || !series || !hasBars) return;
 
     const ps = chart.priceScale('right');
     const ts = chart.timeScale();
@@ -205,13 +213,20 @@ export function useChartViewportSync({
     }
   }, [chart, series, primitive, symbol, timeframe, hasBars, resetSeq, glideToLogicalRange]);
 
-  // Jump chart viewport smoothly when clicking a trade in Strategy Tester
+  // Jump chart viewport smoothly once per explicit Strategy Tester / Trade History jump request
   const jumpTarget = useBacktestStore((s) => s.jumpTarget);
+  const reviewFocus = useTradeReviewStore((s) => s.focusTarget);
+  const activeJumpTime = reviewFocus && reviewFocus.symbol === symbol ? reviewFocus.timeSec : jumpTarget?.time ?? null;
+  const activeJumpSeq = reviewFocus && reviewFocus.symbol === symbol
+    ? `rev:${reviewFocus.seq}`
+    : jumpTarget ? `bt:${jumpTarget.seq}` : null;
   useEffect(() => {
-    if (!jumpTarget || !chart || !hasBars) return;
+    if (!isActivePane || activeJumpTime === null || !activeJumpSeq || !chart || !hasBars) return;
+    if (lastHandledJumpRef.current === activeJumpSeq) return;
     const bars = getEffectiveChartBars(symbol, timeframe, getMarketDataset(symbol, timeframe).bars);
     if (bars.length === 0) return;
-    let idx = bars.findIndex((b) => b.time >= jumpTarget.time);
+    lastHandledJumpRef.current = activeJumpSeq;
+    let idx = bars.findIndex((b) => b.time >= activeJumpTime);
     if (idx < 0) idx = bars.length - 1;
     try {
       const target = { from: Math.max(-5, idx - 35), to: idx + 35 };
@@ -224,5 +239,5 @@ export function useChartViewportSync({
     } catch {
       // Disposed chart
     }
-  }, [jumpTarget, chart, primitive, symbol, timeframe, hasBars, glideToLogicalRange]);
+  }, [activeJumpTime, activeJumpSeq, chart, primitive, symbol, timeframe, hasBars, glideToLogicalRange]);
 }

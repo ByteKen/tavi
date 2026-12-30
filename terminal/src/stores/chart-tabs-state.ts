@@ -85,6 +85,8 @@ interface ChartTabsStore {
   closeTab: (id: string) => void;
   replaceTabSymbol: (id: string, symbol: SymbolCode) => void;
   syncActiveTab: (symbol: SymbolCode, timeframe: Timeframe) => void;
+  reorderTab: (fromId: string, toId: string) => void;
+  dockTab: (symbol: SymbolCode, timeframe: Timeframe) => void;
   cycleTab: (delta: 1 | -1) => void;
 }
 
@@ -160,6 +162,30 @@ export const useChartTabsStore = create<ChartTabsStore>((set, get) => ({
     const nextTabs = tabs.map((t) => (t.id === active.id ? { ...t, symbol, timeframe } : t));
     saveChartTabs(nextTabs, active.id);
     set({ tabs: nextTabs, activeTabId: active.id });
+  },
+
+  reorderTab: (fromId, toId) => {
+    if (fromId === toId) return;
+    const { tabs, activeTabId } = get();
+    const fromIdx = tabs.findIndex((t) => t.id === fromId);
+    const toIdx = tabs.findIndex((t) => t.id === toId);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const nextTabs = [...tabs];
+    const [moved] = nextTabs.splice(fromIdx, 1);
+    nextTabs.splice(toIdx, 0, moved);
+    saveChartTabs(nextTabs, activeTabId);
+    set({ tabs: nextTabs });
+  },
+
+  dockTab: (symbol, timeframe) => {
+    const existing = get().tabs.find(
+      (t) => t.symbol.toUpperCase() === symbol.toUpperCase() && t.timeframe === timeframe,
+    );
+    if (existing) {
+      get().activateTab(existing.id);
+      return;
+    }
+    get().addTab(symbol, timeframe);
   },
 
   cycleTab: (delta) => {

@@ -23,6 +23,8 @@ import type { SymbolSpec, Timeframe } from '@/lib/market/market.types';
 
 export interface ActiveSlTpDrag {
   positionId: string;
+  positionIds?: string[];
+  layerCount?: number;
   field: 'sl' | 'tp';
   price: number;
   y: number;

@@ -6,6 +6,8 @@ pub mod bridge_handler;
 pub mod chat_handler;
 pub mod data_source_handler;
 pub mod order_handler;
+pub mod popout_dock_tracker;
+pub mod popout_window_handler;
 pub mod terminal_handler;
 pub mod updater_handler;
 pub mod voice_handler;

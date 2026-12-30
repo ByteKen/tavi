@@ -51,6 +51,10 @@ export function resolveInstantOrderSide(event: ShortcutEventLike): 'LONG' | 'SHO
   return null;
 }
 
+export function isStageOrderTicketShortcut(event: ShortcutEventLike): boolean {
+  return event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && event.code === 'KeyT';
+}
+
 export function resolveAltShortcut(event: ShortcutEventLike): AltShortcutAction | null {
   if (!event.altKey || event.ctrlKey || event.metaKey) return null;
   if (event.code === 'KeyA') return { kind: 'alert' };

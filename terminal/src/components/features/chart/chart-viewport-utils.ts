@@ -1,43 +1,39 @@
 import { LineSeries } from 'lightweight-charts';
 import { buildFutureWhitespace, DEFAULT_RIGHT_GAP_BARS } from '@/lib/market/chart-time-utils';
-import { isPriceRangePlausible } from '@/lib/persistence/chart-state-storage';
+import { isPriceRangePlausible, saveChartViewport } from '@/lib/persistence/chart-state-storage';
 import type { IChartApi, ISeriesApi, Time, UTCTimestamp } from 'lightweight-charts';
-import type { Bar, ChartPanMode } from '@/lib/market/market.types';
+import type { Bar, ChartPanMode, SymbolCode } from '@/lib/market/market.types';
 import type { ChartViewportState } from '@/lib/persistence/chart-state-storage';
+
+export interface TimeframeViewportHandoff {
+  symbol: SymbolCode;
+  barSpacing: number;
+  rightOffset: number;
+  centerTimeSec: number | null;
+  visibleBarCount: number;
+  pinnedHistorical: boolean;
+  priceRange: { from: number; to: number } | null;
+}
 
 /** Invisible auxiliary series carrying future `WhitespaceData` timestamps so future axis ticks & news pins project smoothly. */
 export function createFutureWhitespaceSeries(chart: IChartApi): ISeriesApi<'Line'> {
   return chart.addSeries(LineSeries, {
-    color: 'transparent',
-    lineWidth: 1,
-    priceLineVisible: false,
-    lastValueVisible: false,
-    crosshairMarkerVisible: false,
-    autoscaleInfoProvider: () => null,
+    color: 'transparent', lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
+    crosshairMarkerVisible: false, autoscaleInfoProvider: () => null,
   });
 }
 
 export function setFutureWhitespaceTail(
-  series: ISeriesApi<'Line'> | null,
-  lastBarTimeSec: number,
-  stepSec: number,
-  count: number,
+  series: ISeriesApi<'Line'> | null, lastBarTimeSec: number, stepSec: number, count: number,
 ): number {
-  if (!series || lastBarTimeSec <= 0 || stepSec <= 0 || count <= 0) {
-    series?.setData([]);
-    return 0;
-  }
+  if (!series || lastBarTimeSec <= 0 || stepSec <= 0 || count <= 0) { series?.setData([]); return 0; }
   const points = buildFutureWhitespace(lastBarTimeSec, stepSec, count);
   series.setData(points.map((p) => ({ time: p.time as UTCTimestamp })));
   return points[points.length - 1]?.time ?? 0;
 }
 
 export function advanceFutureWhitespaceTail(
-  series: ISeriesApi<'Line'> | null,
-  newBarTimeSec: number,
-  lastFutureTimeSec: number,
-  stepSec: number,
-  count: number,
+  series: ISeriesApi<'Line'> | null, newBarTimeSec: number, lastFutureTimeSec: number, stepSec: number, count: number,
 ): number {
   if (!series || newBarTimeSec <= 0 || stepSec <= 0 || count <= 0) return lastFutureTimeSec;
   const targetLast = newBarTimeSec + count * stepSec;
@@ -45,17 +41,12 @@ export function advanceFutureWhitespaceTail(
     return setFutureWhitespaceTail(series, newBarTimeSec, stepSec, count);
   }
   let cursor = lastFutureTimeSec;
-  while (cursor < targetLast) {
-    cursor += stepSec;
-    series.update({ time: cursor as UTCTimestamp });
-  }
+  while (cursor < targetLast) { cursor += stepSec; series.update({ time: cursor as UTCTimestamp }); }
   return cursor;
 }
 
 export function readVisiblePriceRange(
-  chart: IChartApi,
-  series: ISeriesApi<'Candlestick'>,
-  paneHeight: number,
+  chart: IChartApi, series: ISeriesApi<'Candlestick'>, paneHeight: number,
 ): { from: number; to: number } | null {
   const native = chart.priceScale('right').getVisibleRange();
   if (native && Number.isFinite(native.from) && Number.isFinite(native.to) && native.to > native.from) {
@@ -70,11 +61,7 @@ export function readVisiblePriceRange(
 }
 
 export function captureChartViewport(
-  chart: IChartApi,
-  series: ISeriesApi<'Candlestick'>,
-  paneHeight: number,
-  includePriceRange: boolean,
-  futureCount = 0,
+  chart: IChartApi, series: ISeriesApi<'Candlestick'>, paneHeight: number, includePriceRange: boolean, futureCount = 0,
 ): ChartViewportState | null {
   const ts = chart.timeScale();
   const barSpacing = ts.options().barSpacing;
@@ -82,10 +69,7 @@ export function captureChartViewport(
   if (!Number.isFinite(barSpacing) || barSpacing <= 0 || !Number.isFinite(rightOffset)) return null;
   const vr = ts.getVisibleRange();
   const timeRange = vr ? { from: Number(vr.from), to: Number(vr.to) } : null;
-  const validTime =
-    timeRange && Number.isFinite(timeRange.from) && Number.isFinite(timeRange.to) && timeRange.to > timeRange.from
-      ? timeRange
-      : null;
+  const validTime = timeRange && Number.isFinite(timeRange.from) && Number.isFinite(timeRange.to) && timeRange.to > timeRange.from ? timeRange : null;
   return {
     v: 2,
     barSpacing: Number(Math.min(80, Math.max(1.5, barSpacing)).toFixed(3)),
@@ -96,12 +80,64 @@ export function captureChartViewport(
   };
 }
 
+/** Captures live zoom, right-edge gap, historical time center, and vertical scale before switching timeframes. */
+export function captureTimeframeHandoff(
+  chart: IChartApi, series: ISeriesApi<'Candlestick'>, paneHeight: number,
+  symbol: SymbolCode, includePriceRange: boolean, futureCount: number,
+): TimeframeViewportHandoff | null {
+  const snap = captureChartViewport(chart, series, paneHeight, includePriceRange, futureCount);
+  if (!snap) return null;
+  const lr = chart.timeScale().getVisibleLogicalRange();
+  const visibleBarCount = lr && Number.isFinite(lr.to - lr.from) ? Math.max(10, lr.to - lr.from) : 80;
+  return {
+    symbol,
+    barSpacing: snap.barSpacing,
+    rightOffset: snap.rightOffset,
+    centerTimeSec: snap.timeRange ? (snap.timeRange.from + snap.timeRange.to) / 2 : null,
+    visibleBarCount,
+    pinnedHistorical: snap.rightOffset < -5 && snap.timeRange !== null,
+    priceRange: snap.priceRange ?? null,
+  };
+}
+
+/** Saves the outgoing `(symbol, timeframe)` viewport and returns a same-symbol handoff snapshot before series data resets. */
+export function saveAndCaptureHandoff(
+  chart: IChartApi, series: ISeriesApi<'Candlestick'>, paneHeight: number,
+  symbol: SymbolCode, timeframe: string, panMode: ChartPanMode, futureCount: number,
+): TimeframeViewportHandoff | null {
+  try {
+    const isFree = panMode === 'free' || chart.priceScale('right').options().autoScale === false;
+    const snap = captureChartViewport(chart, series, paneHeight, isFree, futureCount);
+    if (snap?.timeRange) saveChartViewport(symbol, timeframe, snap);
+    return captureTimeframeHandoff(chart, series, paneHeight, symbol, isFree, futureCount);
+  } catch {
+    return null;
+  }
+}
+
+/** Computes a logical bar range centered on `centerTimeSec` while preserving the visible bar span across timeframes. */
+export function computeAnchoredLogicalRange(
+  bars: readonly Bar[], centerTimeSec: number, visibleBarCount: number,
+): { from: number; to: number } | null {
+  if (bars.length === 0 || !Number.isFinite(centerTimeSec) || !Number.isFinite(visibleBarCount)) return null;
+  let lo = 0;
+  let hi = bars.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid].time < centerTimeSec) lo = mid + 1;
+    else hi = mid;
+  }
+  let idx = lo;
+  if (idx > 0 && Math.abs(bars[idx - 1].time - centerTimeSec) < Math.abs(bars[idx].time - centerTimeSec)) {
+    idx -= 1;
+  }
+  const half = Math.max(5, visibleBarCount / 2);
+  return { from: idx - half, to: idx + half };
+}
+
 /** Computes a padded vertical range directly from visible bars if lightweight-charts has not flushed autoscale yet. */
 export function computeVisibleBarsPriceRange(
-  bars: Bar[],
-  logicalRange: { from: number; to: number } | null | undefined,
-  topMargin = 0.14,
-  bottomMargin = 0.12,
+  bars: Bar[], logicalRange: { from: number; to: number } | null | undefined, topMargin = 0.14, bottomMargin = 0.12,
 ): { from: number; to: number } | null {
   if (bars.length === 0) return null;
   const lastIdx = bars.length - 1;
@@ -125,37 +161,29 @@ export function computeVisibleBarsPriceRange(
 }
 
 export function restoreChartViewport(
-  chart: IChartApi,
-  series: ISeriesApi<'Candlestick'>,
-  paneHeight: number,
-  bars: Bar[],
-  panMode: ChartPanMode,
-  saved: ChartViewportState | null,
-  futureCount = 0,
+  chart: IChartApi, series: ISeriesApi<'Candlestick'>, paneHeight: number,
+  bars: Bar[], panMode: ChartPanMode, saved: ChartViewportState | null, futureCount = 0,
+  handoff: TimeframeViewportHandoff | null = null,
 ): () => void {
   const ts = chart.timeScale();
   const ps = chart.priceScale('right');
 
-  if (saved) {
+  if (handoff) {
+    ts.applyOptions({ barSpacing: Math.min(80, Math.max(1.5, handoff.barSpacing)) });
+    const anchored = handoff.pinnedHistorical && handoff.centerTimeSec !== null
+      ? computeAnchoredLogicalRange(bars, handoff.centerTimeSec, handoff.visibleBarCount)
+      : null;
+    if (anchored) ts.setVisibleLogicalRange(anchored);
+    else ts.scrollToPosition(handoff.rightOffset - futureCount, false);
+  } else if (saved) {
     ts.applyOptions({ barSpacing: Math.min(80, Math.max(1.5, saved.barSpacing)) });
     const firstTime = bars[0]?.time ?? 0;
     const lastTime = bars[bars.length - 1]?.time ?? 0;
-    const upgradedOffset =
-      !saved.v && saved.rightOffset >= 0 && saved.rightOffset <= 18
-        ? DEFAULT_RIGHT_GAP_BARS
-        : saved.rightOffset;
-    const pinnedHistorical =
-      upgradedOffset < -5 &&
-      saved.timeRange &&
-      saved.timeRange.to >= firstTime &&
-      saved.timeRange.from <= lastTime;
-
+    const upgradedOffset = !saved.v && saved.rightOffset >= 0 && saved.rightOffset <= 18 ? DEFAULT_RIGHT_GAP_BARS : saved.rightOffset;
+    const pinnedHistorical = upgradedOffset < -5 && saved.timeRange && saved.timeRange.to >= firstTime && saved.timeRange.from <= lastTime;
     if (pinnedHistorical && saved.timeRange) {
-      try {
-        ts.setVisibleRange({ from: saved.timeRange.from as Time, to: saved.timeRange.to as Time });
-      } catch {
-        ts.scrollToPosition(upgradedOffset - futureCount, false);
-      }
+      try { ts.setVisibleRange({ from: saved.timeRange.from as Time, to: saved.timeRange.to as Time }); }
+      catch { ts.scrollToPosition(upgradedOffset - futureCount, false); }
     } else {
       ts.scrollToPosition(upgradedOffset - futureCount, false);
     }
@@ -163,15 +191,15 @@ export function restoreChartViewport(
     ts.scrollToPosition(DEFAULT_RIGHT_GAP_BARS - futureCount, false);
   }
 
-  if (panMode === 'free' && isPriceRangePlausible(saved?.priceRange, bars)) {
+  const candidatePrice = handoff?.priceRange ?? saved?.priceRange;
+  if (panMode === 'free' && isPriceRangePlausible(candidatePrice, bars)) {
     ps.setAutoScale(false);
-    ps.setVisibleRange(saved.priceRange);
+    ps.setVisibleRange(candidatePrice);
     return () => {};
   }
 
   ps.setAutoScale(true);
   if (panMode !== 'free') return () => {};
-  // Fit fresh symbol/timeframe candles first, rejecting any stale cross-symbol scale before locking Free Pan
   let cancelled = false;
   const rafId = requestAnimationFrame(() => {
     if (cancelled) return;
@@ -180,16 +208,8 @@ export function restoreChartViewport(
       const fitted = isPriceRangePlausible(native, bars)
         ? native
         : computeVisibleBarsPriceRange(bars, ts.getVisibleLogicalRange());
-      if (fitted) {
-        ps.setAutoScale(false);
-        ps.setVisibleRange(fitted);
-      }
-    } catch {
-      // Chart already disposed before frame ran
-    }
+      if (fitted) { ps.setAutoScale(false); ps.setVisibleRange(fitted); }
+    } catch { /* disposed */ }
   });
-  return () => {
-    cancelled = true;
-    cancelAnimationFrame(rafId);
-  };
+  return () => { cancelled = true; cancelAnimationFrame(rafId); };
 }

@@ -21,13 +21,14 @@ import { pointToScreen, projectDrawing, screenToPoint, shiftTimeByLogicalDelta }
 import { resolveDrawingRevealProgress } from './primitives/drawing-reveal-utils';
 import type { IChartApi, ISeriesApi } from 'lightweight-charts';
 import type { ChartPoint, DrawingItem, DrawingKind, HandleId } from '@/lib/drawings/drawing.types';
-import type { SymbolSpec } from '@/lib/market/market.types';
+import type { SymbolCode, SymbolSpec, Timeframe } from '@/lib/market/market.types';
 import type { ActiveSlTpDrag } from './drawing-drag-utils';
 import type { TaviDrawingsPrimitive } from './primitives/drawings-primitive';
 
 interface Params {
   containerRef: React.RefObject<HTMLDivElement | null>; chart: IChartApi | null;
   series: ISeriesApi<'Candlestick'> | null; primitive: TaviDrawingsPrimitive | null; spec: SymbolSpec;
+  symbol?: SymbolCode; timeframe?: Timeframe;
 }
 
 type DragSession =
@@ -39,10 +40,14 @@ function maybeResetTool(kind: DrawingKind): void {
   if (!isFreehandTool(kind) && (!useDrawingPrefsStore.getState().stayInDrawingMode || kind === 'measure')) useWorkspaceStore.getState().setActiveTool('crosshair');
 }
 
-export function useDrawingInteractions({ containerRef, chart, series, primitive, spec }: Params) {
+export function useDrawingInteractions({ containerRef, chart, series, primitive, spec, symbol, timeframe }: Params) {
   const [slTpDrag, setSlTpDrag] = useState<ActiveSlTpDrag | null>(null);
   const sessionRef = useRef<DragSession | null>(null);
   const rightClickCancelledRef = useRef(false);
+  const paneRef = useRef({ symbol: symbol ?? spec.code, timeframe });
+  paneRef.current = { symbol: symbol ?? spec.code, timeframe };
+  const activeSym = () => paneRef.current.symbol;
+  const activeTf = () => paneRef.current.timeframe ?? useWorkspaceStore.getState().timeframe;
 
   useEffect(() => {
     const el = containerRef.current;
@@ -52,31 +57,23 @@ export function useDrawingInteractions({ containerRef, chart, series, primitive,
     const lockChart = (locked: boolean) => { try { chart.applyOptions({ handleScroll: !locked, handleScale: !locked }); } catch { /* disposed */ } };
     setCursorStyle('crosshair');
     const getLivePositions = () => { const rp = useReplayStore.getState(); return rp.status === 'active' ? rp.paper.positions : isLivePaperModeActive() ? usePaperTradingStore.getState().account.positions : useWorkspaceStore.getState().positions; };
-    const getCoordCtx = () => { const ws = useWorkspaceStore.getState(); return { chart, series, bars: getMarketDataset(ws.symbol, ws.timeframe).bars, stepSec: timeframeSeconds(ws.timeframe) }; };
-    const localXY = (e: { clientX: number; clientY: number }) => {
-      const r = el.getBoundingClientRect();
-      return { x: e.clientX - r.left, y: e.clientY - r.top, width: Math.max(0, r.width - Math.max(52, chart.priceScale('right').width())), height: chart.panes()[0]?.getHeight() ?? Math.max(0, r.height - 26) };
-    };
+    const getCoordCtx = () => { const sym = activeSym(); const tf = activeTf(); return { chart, series, bars: getMarketDataset(sym, tf).bars, stepSec: timeframeSeconds(tf) }; };
+    const localXY = (e: { clientX: number; clientY: number }) => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, width: Math.max(0, r.width - Math.max(52, chart.priceScale('right').width())), height: chart.panes()[0]?.getHeight() ?? Math.max(0, r.height - 26) }; };
     const clearDraft = () => { sessionRef.current = null; primitive.updateState({ draft: null, snapHint: null }); lockChart(false); };
     const cancelActiveDraft = () => { if (sessionRef.current?.type === 'create') clearDraft(); };
     const findTopHit = (ctx: ReturnType<typeof getCoordCtx>, x: number, y: number, w: number, h: number, sym: string) => {
-      const items = useDrawingStore.getState().drawings; const tf = useWorkspaceStore.getState().timeframe;
-      const rev = useAgentStore.getState().planReveal;
-      const elapsed = rev ? Math.max(0, performance.now() - rev.startedAtMs) : Infinity;
+      const items = useDrawingStore.getState().drawings; const tf = activeTf(); const rev = useAgentStore.getState().planReveal;
+      const elapsed = rev ? Math.max(0, Date.now() - rev.startedAtMs) : Infinity;
       for (let i = items.length - 1; i >= 0; i--) {
         const item = items[i];
-        if (item.symbol !== sym || item.hidden || !isDrawingVisibleOnTimeframe(item, tf)) continue;
-        if (resolveDrawingRevealProgress(rev, item.id, elapsed) <= 0.005) continue;
+        if (item.symbol !== sym || item.hidden || !isDrawingVisibleOnTimeframe(item, tf) || resolveDrawingRevealProgress(rev, item.id, elapsed) <= 0.005) continue;
         const hit = hitTestDrawing({ x, y }, item, projectDrawing(ctx, item, w, h));
         if (hit) return { item, hit };
       }
       return null;
     };
     const resolvePoint = (x: number, y: number, shiftKey: boolean, disableSnap = false, axisAnchor: ChartPoint | null = null): ChartPoint | null => {
-      const resolved = resolveSnappedChartPoint({
-        ctx: getCoordCtx(), x, y, precision: spec.precision, shiftKey,
-        magnetSnap: useWorkspaceStore.getState().magnetSnap, disableSnap, axisAnchor,
-      });
+      const resolved = resolveSnappedChartPoint({ ctx: getCoordCtx(), x, y, precision: spec.precision, shiftKey, magnetSnap: useWorkspaceStore.getState().magnetSnap, disableSnap, axisAnchor });
       if (!resolved) return null;
       primitive.updateState({ snapHint: resolved.snapHint });
       return resolved.point;
@@ -138,7 +135,7 @@ export function useDrawingInteractions({ containerRef, chart, series, primitive,
         const pt = resolvePoint(x, y, e.shiftKey && ws.activeTool !== 'crosshair');
         if (!pt) return;
         const pRange = chart.priceScale('right').getVisibleRange(); const lRange = chart.timeScale().getVisibleLogicalRange();
-        const draft = createDraftItem(activeKind, ws.symbol, ws.timeframe, pt, spec, ctx.stepSec, { priceSpan: pRange ? Math.abs(pRange.to - pRange.from) : undefined, visibleBars: lRange ? Math.abs(lRange.to - lRange.from) : undefined });
+        const draft = createDraftItem(activeKind, activeSym(), activeTf(), pt, spec, ctx.stepSec, { priceSpan: pRange ? Math.abs(pRange.to - pRange.from) : undefined, visibleBars: lRange ? Math.abs(lRange.to - lRange.from) : undefined });
         if (isSingleClickTool(activeKind)) { ds.addDrawing(draft); if (activeKind === 'text') ds.startEditingText(draft.id); primitive.updateState({ snapHint: null }); maybeResetTool(activeKind); return; }
         const clickMode = isMultiPointTool(activeKind);
         sessionRef.current = { type: 'create', draft, downX: x, downY: y, clickMode };
@@ -146,12 +143,16 @@ export function useDrawingInteractions({ containerRef, chart, series, primitive,
         return;
       }
 
-      const posBar = usePositionBarStore.getState(); const badgeHit = primitive.hitTestPositionBadge(x, y);
-      const posHit = resolvePositionPointerHit(getLivePositions(), ws.symbol, series, y, badgeHit, posBar);
-      const found = ws.drawingsVisible ? findTopHit(ctx, x, y, width, height, ws.symbol) : null;
+      const posBar = usePositionBarStore.getState(); const badgeHit = primitive.hitTestPositionBadge(x, y); const sym = activeSym();
+      const posHit = resolvePositionPointerHit(getLivePositions(), sym, series, y, badgeHit, posBar);
+      const found = ws.drawingsVisible ? findTopHit(ctx, x, y, width, height, sym) : null;
       if (posHit && shouldPositionHitPreemptDrawing(badgeHit, posHit, found?.hit ?? null, ds.selectedId)) {
         if (posHit.kind === 'drag') { sessionRef.current = { type: 'position', drag: posHit.drag }; setSlTpDrag(posHit.drag); setCursorStyle('ns-resize'); lockChart(true); return; }
-        ds.selectDrawing(null); posBar.select(posHit.positionId); return;
+        ds.selectDrawing(null);
+        if (posHit.kind === 'overflow') posBar.selectCluster(posHit.positionIds, true);
+        else if (posHit.positionIds && posHit.positionIds.length > 1) posBar.selectCluster(posHit.positionIds);
+        else posBar.select(posHit.positionId);
+        return;
       }
       if (found) {
         useAgentStore.getState().finishReveal(); posBar.clear(); ds.selectDrawing(found.item.id);
@@ -190,11 +191,12 @@ export function useDrawingInteractions({ containerRef, chart, series, primitive,
       const onAxis = x > width && y >= 0 && y <= height;
       const ws = useWorkspaceStore.getState(); const posBar = usePositionBarStore.getState();
       if (ws.activeTool !== 'crosshair') { posBar.setHovered(null); if (inPane) resolvePoint(x, y, e.shiftKey); else primitive.updateState({ snapHint: null }); setCursorStyle(onAxis ? 'ns-resize' : 'crosshair'); return; }
-      const hoverBadge = inPane ? primitive.hitTestPositionBadge(x, y) : null;
-      const posHover = inPane ? resolvePositionPointerHit(getLivePositions(), ws.symbol, series, y, hoverBadge, posBar) : null;
-      const found = inPane && ws.drawingsVisible ? findTopHit(getCoordCtx(), x, y, width, height, ws.symbol) : null;
+      const hoverBadge = inPane ? primitive.hitTestPositionBadge(x, y) : null; const sym = activeSym();
+      const posHover = inPane ? resolvePositionPointerHit(getLivePositions(), sym, series, y, hoverBadge, posBar) : null;
+      const found = inPane && ws.drawingsVisible ? findTopHit(getCoordCtx(), x, y, width, height, sym) : null;
       if (posHover && shouldPositionHitPreemptDrawing(hoverBadge, posHover, found?.hit ?? null, useDrawingStore.getState().selectedId)) {
-        posBar.setHovered(posHover.kind === 'drag' ? posHover.drag.positionId : posHover.positionId); setCursorStyle(posHover.kind === 'drag' ? 'ns-resize' : 'pointer'); primitive.updateState({ hoveredId: null, snapHint: null }); return;
+        posBar.setHoveredIds(posHover.kind === 'drag' ? (posHover.drag.positionIds ?? [posHover.drag.positionId]) : posHover.kind === 'overflow' ? posHover.positionIds : (posHover.positionIds ?? [posHover.positionId]));
+        setCursorStyle(posHover.kind === 'drag' ? 'ns-resize' : 'pointer'); primitive.updateState({ hoveredId: null, snapHint: null }); return;
       }
       posBar.setHovered(null);
       if (found) { primitive.updateState({ hoveredId: found.hit.drawingId, snapHint: null }); setCursorStyle(ws.drawingsLocked || found.item.locked ? 'default' : cursorForHandle(found.hit.handle, false, found.item.kind)); }
@@ -221,7 +223,7 @@ export function useDrawingInteractions({ containerRef, chart, series, primitive,
       const ws = useWorkspaceStore.getState();
       if (ws.activeTool !== 'crosshair' || !ws.drawingsVisible) return;
       const { x, y, width, height } = localXY(e);
-      const found = findTopHit(getCoordCtx(), x, y, width, height, ws.symbol);
+      const found = findTopHit(getCoordCtx(), x, y, width, height, activeSym());
       if (!found) return;
       if (isInlineTextKind(found.item.kind) && !ws.drawingsLocked && !found.item.locked) useDrawingStore.getState().startEditingText(found.item.id);
       else useFibTemplatesStore.getState().openSettings(found.item.id);

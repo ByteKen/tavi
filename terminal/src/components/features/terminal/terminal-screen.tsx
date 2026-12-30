@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { BlotterView } from '@/components/features/blotter/blotter-view';
-import { ChartView } from '@/components/features/chart/chart-view';
 import { DrawingRailView } from '@/components/features/drawing-rail/drawing-rail-view';
 import { ShareStudioModal } from '@/components/features/share/share-studio-modal';
 import { OrderConfirmModal } from '@/components/features/trade-dock/order-confirm-modal';
@@ -11,10 +10,12 @@ import { PanelResizer } from '@/components/ui/panel-resizer';
 import { getSymbolSpec } from '@/constants/symbols';
 import { usePaperBrokerSync } from '@/hooks/use-paper-broker-sync';
 import { tickBus } from '@/lib/market/tick-bus';
+import { buildChartPriceOrderPreset, resolveChartOrderOptions } from '@/lib/risk/chart-order-level-utils';
 import { loadTicketLots } from '@/lib/risk/ticket-storage';
 import { useAgentStore } from '@/stores/agent-state';
 import { useAlertStore } from '@/stores/alert-state';
 import { useAppPermissionsStore } from '@/stores/app-permissions-state';
+import { getLatestChartCrosshairPrice, useChartOrderStageStore } from '@/stores/chart-order-stage-state';
 import { useChartTabsStore } from '@/stores/chart-tabs-state';
 import { useDrawingStore } from '@/stores/drawing-state';
 import { useOrderConfirmStore } from '@/stores/order-confirm-state';
@@ -22,12 +23,14 @@ import { isLivePaperModeActive, usePaperTradingStore } from '@/stores/paper-trad
 import { getReplaySimulatedQuote, useReplayStore } from '@/stores/replay-state';
 import { useShareStore } from '@/stores/share-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
+import { ChartSplitContainer } from './chart-split-container';
 import { ChartTabsBar } from './chart-tabs-bar';
 import { RightSidebarRail } from './right-sidebar-rail';
 import { handleTerminalDrawingShortcut } from './terminal-drawing-shortcuts';
 import { TerminalHeader } from './terminal-header';
 import {
   isEditableKeyboardTarget,
+  isStageOrderTicketShortcut,
   resolveAltShortcut,
   resolveInstantOrderSide,
 } from './terminal-shortcuts-utils';
@@ -81,6 +84,7 @@ export function TerminalScreen() {
         else if (useOrderConfirmStore.getState().pending) useOrderConfirmStore.getState().cancel();
         else if (useShareStore.getState().open) useShareStore.getState().closeShare();
         else if (replay.status === 'picking') replay.cancelPickMode();
+        else if (useChartOrderStageStore.getState().pickTarget) useChartOrderStageStore.getState().cancelPickPrice();
         else if (useAgentStore.getState().ghostModalOpen) useAgentStore.getState().closeGhostModal();
         else if (alerts.modal) alerts.closeModal();
         else if (alerts.panelOpen) alerts.setPanelOpen(false);
@@ -98,6 +102,24 @@ export function TerminalScreen() {
       if (isInput) return;
 
       if (handleTerminalDrawingShortcut(event)) return;
+
+      if (isStageOrderTicketShortcut(event)) {
+        event.preventDefault();
+        const store = useWorkspaceStore.getState();
+        const replay = useReplayStore.getState();
+        const spec = getSymbolSpec(store.symbol);
+        const live = replay.status === 'active' ? getReplaySimulatedQuote() : tickBus.getLatest(store.symbol);
+        const cross = getLatestChartCrosshairPrice();
+        const target = cross && cross.symbol === store.symbol && cross.price > 0 ? cross.price : (live?.mid ?? 0);
+        if (target > 0) {
+          const res = resolveChartOrderOptions(target, live?.bid ?? 0, live?.ask ?? 0, spec);
+          store.loadTicketPreset(buildChartPriceOrderPreset({
+            symbol: store.symbol, price: res.price, side: res.natural.side, orderType: res.natural.orderType,
+            lots: loadTicketLots(), precision: spec.precision,
+          }));
+        }
+        return;
+      }
 
       const orderSide = resolveInstantOrderSide(event);
       if (orderSide) {
@@ -136,7 +158,9 @@ export function TerminalScreen() {
           const sym = useWorkspaceStore.getState().symbol;
           const spec = getSymbolSpec(sym);
           const live = tickBus.getLatest(sym)?.bid ?? 0;
-          useAlertStore.getState().openCreateAlert(sym, live, spec.precision, live > 0 ? live : null);
+          const cross = getLatestChartCrosshairPrice();
+          const target = cross && cross.symbol === sym && cross.price > 0 ? cross.price : live;
+          useAlertStore.getState().openCreateAlert(sym, target, spec.precision, live > 0 ? live : null);
         } else {
           useWorkspaceStore.getState().setActiveTool(altAction.tool);
         }
@@ -163,7 +187,7 @@ export function TerminalScreen() {
 
             <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
               <div className="relative min-h-0 flex-1 overflow-hidden">
-                <ChartView />
+                <ChartSplitContainer />
               </div>
 
               {blotterOpen && (

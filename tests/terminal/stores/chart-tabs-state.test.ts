@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { isTabDragTornOff } from '@/components/features/terminal/use-tab-drag-detach';
 import { MAX_CHART_TABS, useChartTabsStore } from '@/stores/chart-tabs-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 
@@ -66,5 +67,25 @@ describe('useChartTabsStore', () => {
     expect(useChartTabsStore.getState().tabs).toHaveLength(2);
     expect(useChartTabsStore.getState().activeTabId).toBe('tab-1');
     expect(useWorkspaceStore.getState().symbol).toBe('GOLD');
+  });
+
+  it('reorders tabs live, docks returning pop-out tabs by exact symbol+TF, and detects vertical tear-off', () => {
+    useChartTabsStore.getState().addTab('BTCUSD', '1H');
+    useChartTabsStore.getState().addTab('EURUSD', '4H');
+    const [t0, t1, t2] = useChartTabsStore.getState().tabs;
+    useChartTabsStore.getState().reorderTab(t2.id, t0.id);
+    expect(useChartTabsStore.getState().tabs.map((t) => t.symbol)).toEqual(['EURUSD', 'GOLD', 'BTCUSD']);
+
+    // Docking an existing (symbol, timeframe) activates it; a different timeframe on the same symbol creates a new tab
+    useChartTabsStore.getState().dockTab('BTCUSD', '1H');
+    expect(useChartTabsStore.getState().activeTabId).toBe(t1.id);
+    useChartTabsStore.getState().dockTab('GOLD', '4H');
+    expect(useChartTabsStore.getState().tabs).toHaveLength(4);
+    expect(useWorkspaceStore.getState()).toMatchObject({ symbol: 'GOLD', timeframe: '4H' });
+
+    const strip = { top: 42, bottom: 76 };
+    expect(isTabDragTornOff(220, 60, strip, 1440, 900)).toBe(false);
+    expect(isTabDragTornOff(220, 120, strip, 1440, 900)).toBe(true);
+    expect(isTabDragTornOff(-20, 60, strip, 1440, 900)).toBe(true);
   });
 });

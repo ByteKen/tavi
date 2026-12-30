@@ -2,18 +2,23 @@ import { collectDrawingAxisTags } from '@/lib/drawings/drawing-axis-tags-utils';
 import { useChartAppearanceStore } from '@/stores/chart-appearance-state';
 import { projectDrawing, timeToX } from './chart-coord-utils';
 import { renderBuildCursor, renderBuildRipples, resolveActiveBuildCursor, stepSmoothCursor } from './drawing-build-cursor';
+import { renderClosedTradeOverlays } from './closed-trades-renderer';
 import { renderDrawingItem, renderSnapIndicator } from './drawing-render-helpers';
 import { applyProceduralBuild, hasActiveReveal, resolveDrawingRevealProgress } from './drawing-reveal-utils';
+import { hitTestPendingOrders, renderPendingAndStagedOrders } from './pending-order-renderer';
 import { hitTestPositionBadges, renderPositionLineBadges } from './position-line-badges-renderer';
 import { renderPositionZonesBg } from './position-rr-renderer';
 import { priceBadgeEquals, renderPriceAxisBadge } from './price-axis-badge-renderer';
 import type { IPrimitivePaneRenderer, IPrimitivePaneView, ISeriesApi, ISeriesPrimitive, SeriesAttachedParameter, Time } from 'lightweight-charts';
+import type { ClosedTradeOverlayItem } from '@/lib/drawings/closed-trade-overlay-utils';
 import type { DrawingItem, GhostOrderLine, ScreenPoint } from '@/lib/drawings/drawing.types';
+import type { ClusterSelectionContext, PositionDisplayMode } from '@/lib/drawings/position-cluster-utils';
 import type { PositionBadgeInput } from '@/lib/drawings/position-line-badge-utils';
 import type { Bar, SymbolSpec } from '@/lib/market/market.types';
 import type { CoordContext } from './chart-coord-utils';
 import type { ActiveBuildCursor, BuildCursorSample } from './drawing-build-cursor';
 import type { BuildRipple, DrawingRevealState } from './drawing-reveal-utils';
+import type { ChartOrderOverlayState, PendingOrderHitBox } from './pending-order-renderer';
 import type { PositionBadgeHitBox } from './position-line-badges-renderer';
 import type { PriceAxisBadgeState } from './price-axis-badge-renderer';
 
@@ -27,6 +32,11 @@ export interface PrimitiveRenderState {
   snapHint: { point: ScreenPoint; label: string } | null;
   ghostOrders: GhostOrderLine[];
   positionOverlays?: PositionBadgeInput[];
+  positionDisplayMode?: PositionDisplayMode;
+  positionSelection?: ClusterSelectionContext;
+  closedTradeOverlays?: ClosedTradeOverlayItem[];
+  focusedClosedTradeId?: string | null;
+  orderOverlay?: ChartOrderOverlayState;
   isReplay?: boolean;
   reveal?: DrawingRevealState | null;
   spec: SymbolSpec;
@@ -42,9 +52,10 @@ export class TaviDrawingsPrimitive implements ISeriesPrimitive<Time> {
   private priceBadge: PriceAxisBadgeState | null = null;
   private crosshairY: number | null = null;
   private rafId: number | null = null;
-  private revealOriginMs: number | null = null;
+  private redrawRafId: number | null = null;
   private smoothCursor: ActiveBuildCursor | null = null;
   private positionBadgeBoxes: PositionBadgeHitBox[] = [];
+  private pendingOrderBoxes: PendingOrderHitBox[] = [];
   private readonly paneViewList: readonly IPrimitivePaneView[];
   private readonly priceAxisViewList: readonly IPrimitivePaneView[];
 
@@ -75,30 +86,27 @@ export class TaviDrawingsPrimitive implements ISeriesPrimitive<Time> {
   }
 
   attached(param: SeriesAttachedParameter<Time>): void { this.attachedParam = param; }
-  detached(): void { this.stopRevealLoop(); this.attachedParam = null; }
+  detached(): void { this.stopRevealLoop(); if (this.redrawRafId !== null) { cancelAnimationFrame(this.redrawRafId); this.redrawRafId = null; } this.attachedParam = null; }
   paneViews(): readonly IPrimitivePaneView[] { return this.paneViewList; }
   priceAxisPaneViews(): readonly IPrimitivePaneView[] { return this.priceAxisViewList; }
-  requestRedraw(): void { this.attachedParam?.requestUpdate(); }
+  requestRedraw(): void {
+    if (!this.attachedParam || this.redrawRafId !== null) return;
+    this.redrawRafId = requestAnimationFrame(() => { this.redrawRafId = null; this.attachedParam?.requestUpdate(); });
+  }
   hitTestPositionBadge(x: number, y: number): PositionBadgeHitBox | null { return hitTestPositionBadges(this.positionBadgeBoxes, x, y); }
+  hitTestPendingOrder(x: number, y: number): PendingOrderHitBox | null { return hitTestPendingOrders(this.pendingOrderBoxes, x, y); }
 
   updateState(next: Partial<PrimitiveRenderState>): void {
     let changed = false;
-    for (const k of Object.keys(next) as Array<keyof PrimitiveRenderState>) {
-      if (!Object.is(this.state[k], next[k])) { changed = true; break; }
-    }
+    for (const k of Object.keys(next) as Array<keyof PrimitiveRenderState>) { if (!Object.is(this.state[k], next[k])) { changed = true; break; } }
     if (!changed) return;
     const prevSeq = this.state.reveal?.seq ?? -1;
     this.state = { ...this.state, ...next };
     const nextReveal = this.state.reveal;
-    if (nextReveal && nextReveal.seq !== prevSeq && nextReveal.totalMs > 0) {
-      // Anchor origin on primitive receipt so frame 0 always begins cleanly at 0ms.
-      this.revealOriginMs = performance.now();
-      this.smoothCursor = null;
-      this.startRevealLoop();
+    if (nextReveal && nextReveal.seq !== prevSeq && hasActiveReveal(nextReveal, this.elapsedRevealMs())) {
+      this.smoothCursor = null; this.startRevealLoop();
     } else if (!nextReveal) {
-      this.revealOriginMs = null;
-      this.smoothCursor = null;
-      this.stopRevealLoop();
+      this.smoothCursor = null; this.stopRevealLoop();
     }
     this.attachedParam?.requestUpdate();
   }
@@ -118,8 +126,7 @@ export class TaviDrawingsPrimitive implements ISeriesPrimitive<Time> {
 
   private elapsedRevealMs(): number {
     if (!this.state.reveal) return Infinity;
-    const origin = this.revealOriginMs ?? this.state.reveal.startedAtMs;
-    return Math.max(0, performance.now() - origin);
+    return Math.max(0, Date.now() - this.state.reveal.startedAtMs);
   }
 
   private startRevealLoop(): void {
@@ -136,22 +143,16 @@ export class TaviDrawingsPrimitive implements ISeriesPrimitive<Time> {
     this.rafId = requestAnimationFrame(tick);
   }
 
-  private stopRevealLoop(): void {
-    if (this.rafId !== null) { cancelAnimationFrame(this.rafId); this.rafId = null; }
-  }
+  private stopRevealLoop(): void { if (this.rafId !== null) { cancelAnimationFrame(this.rafId); this.rafId = null; } }
 
-  private drawZonesBehindCandles(
-    ctx: CanvasRenderingContext2D, canvasWidth: number, canvasHeight: number, param: SeriesAttachedParameter<Time>,
-  ): void {
+  private drawZonesBehindCandles(ctx: CanvasRenderingContext2D, canvasWidth: number, canvasHeight: number, param: SeriesAttachedParameter<Time>): void {
     const bars = this.state.getBars();
     if (bars.length === 0) return;
     const coordCtx: CoordContext = { chart: param.chart, series: param.series as never, bars, stepSec: this.state.stepSec };
     const priceToY = (price: number) => { const c = param.series.priceToCoordinate(price); return c !== null ? Number(c) : null; };
-    const rev = this.state.reveal;
-    const elapsed = this.elapsedRevealMs();
+    const rev = this.state.reveal; const elapsed = this.elapsedRevealMs();
     const list: DrawingItem[] = [...(this.state.visible ? this.state.drawings : []), ...(this.state.draft ? [this.state.draft] : [])];
-    ctx.save();
-    ctx.beginPath(); ctx.rect(0, 0, canvasWidth, canvasHeight); ctx.clip();
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, canvasWidth, canvasHeight); ctx.clip();
     for (const item of list) {
       if (!isPosKind(item.kind)) continue;
       const prog = resolveDrawingRevealProgress(rev, item.id, elapsed);
@@ -168,22 +169,15 @@ export class TaviDrawingsPrimitive implements ISeriesPrimitive<Time> {
     ctx.restore();
   }
 
-  private drawAll(
-    ctx: CanvasRenderingContext2D, canvasWidth: number, canvasHeight: number, param: SeriesAttachedParameter<Time>,
-  ): void {
+  private drawAll(ctx: CanvasRenderingContext2D, canvasWidth: number, canvasHeight: number, param: SeriesAttachedParameter<Time>): void {
     const bars = this.state.getBars();
     if (bars.length === 0) return;
     const coordCtx: CoordContext = { chart: param.chart, series: param.series as never, bars, stepSec: this.state.stepSec };
     const priceToY = (price: number) => { const c = param.series.priceToCoordinate(price); return c !== null ? Number(c) : null; };
     const tToX = (t: number) => timeToX(coordCtx, t);
-    const rev = this.state.reveal;
-    const elapsed = this.elapsedRevealMs();
-    const revealActive = hasActiveReveal(rev, elapsed);
-    const ripples: BuildRipple[] = [];
-    const cursorSamples: BuildCursorSample[] = [];
-
-    ctx.save();
-    ctx.beginPath(); ctx.rect(0, 0, canvasWidth, canvasHeight); ctx.clip();
+    const rev = this.state.reveal; const elapsed = this.elapsedRevealMs(); const revealActive = hasActiveReveal(rev, elapsed);
+    const ripples: BuildRipple[] = []; const cursorSamples: BuildCursorSample[] = [];
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, canvasWidth, canvasHeight); ctx.clip();
 
     if (this.state.visible) {
       for (const item of this.state.drawings) {
@@ -228,8 +222,15 @@ export class TaviDrawingsPrimitive implements ISeriesPrimitive<Time> {
       ctx.restore();
     }
 
+    if (this.state.closedTradeOverlays?.length) {
+      renderClosedTradeOverlays(ctx, this.state.closedTradeOverlays, this.state.focusedClosedTradeId ?? null, canvasWidth, canvasHeight, tToX, priceToY);
+    }
+
     this.positionBadgeBoxes = this.state.positionOverlays?.length
-      ? renderPositionLineBadges(ctx, this.state.positionOverlays, bars, canvasWidth, canvasHeight, this.state.spec, priceToY)
+      ? renderPositionLineBadges(ctx, this.state.positionOverlays, bars, canvasWidth, canvasHeight, this.state.spec, priceToY, { mode: this.state.positionDisplayMode, selection: this.state.positionSelection })
+      : [];
+    this.pendingOrderBoxes = this.state.orderOverlay
+      ? renderPendingAndStagedOrders(ctx, this.state.orderOverlay, canvasWidth, canvasHeight, this.state.spec, priceToY, this.crosshairY, (py) => { const p = param.series.coordinateToPrice(py); return p !== null ? Number(p) : null; })
       : [];
 
     if (revealActive && rev) {

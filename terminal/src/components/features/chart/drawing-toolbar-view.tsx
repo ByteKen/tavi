@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { useDrawingStore } from '@/stores/drawing-state';
 import { useFibTemplatesStore } from '@/stores/fib-templates-state';
 import { getReplaySimulatedQuote, useReplayStore } from '@/stores/replay-state';
+import { toast } from '@/stores/toast-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { DrawingStylePopover } from './drawing-style-popover';
 import { EmojiToolbarControls } from './emoji-toolbar-controls';
@@ -76,7 +77,7 @@ export function DrawingToolbarView({ drawing, spec }: DrawingToolbarViewProps) {
             <button
               type="button"
               title={positionPlan.summary}
-              onClick={() => loadTicketPreset(positionPlan.preset)}
+              onClick={() => { loadTicketPreset(positionPlan.preset); toast.info('Setup loaded into Execution', drawing.symbol, { icon: 'order' }); }}
               className="inline-flex h-[30px] items-center gap-1.5 rounded-[6px] bg-white px-2.5 text-[11px] font-semibold text-black transition-colors hover:bg-neutral-200 cursor-pointer whitespace-nowrap"
             >
               <span>To Execution</span>
