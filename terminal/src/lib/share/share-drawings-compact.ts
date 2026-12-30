@@ -1,4 +1,4 @@
-import { parseDrawingsBundle } from './share-drawings-codec';
+import { base64UrlToBytes, bytesToBase64Url, parseDrawingsBundle } from './share-drawings-codec';
 import type { ChartPoint, DrawingItem } from '@/lib/drawings/drawing.types';
 import type { SymbolCode, Timeframe } from '@/lib/market/market.types';
 import type { ParsedDrawingsBundle, TaviDrawingsBundle } from './share-drawings-codec';
@@ -42,20 +42,6 @@ interface CompactBundleWire {
   tf: string;
   t: number;
   d: CompactDrawingWire[];
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-
-function base64UrlToBytes(b64u: string): Uint8Array {
-  const padded = b64u.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64u.length % 4)) % 4);
-  const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) out[i] = bin.charCodeAt(i);
-  return out;
 }
 
 function packPoint(pt: ChartPoint): [number, number] {

@@ -153,6 +153,7 @@ export interface TradeHistoryRecord {
   exit: number;
   realizedPnl: number;
   rMultiple: number;
+  openedAtUtc?: string;
   closedAtUtc: string;
   note?: string;
 }
@@ -173,6 +174,12 @@ export interface JournalEntry {
   outcome?: JournalOutcome;
   screenshotDataUrl?: string;
   updatedAtUtc?: string;
+  tradeId?: string;
+  setupTag?: string;
+  mistakeTags?: string[];
+  realizedPnl?: number;
+  rMultiple?: number;
+  autoCaptured?: boolean;
 }
 
 export interface GhostOrderLine {

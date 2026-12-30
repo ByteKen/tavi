@@ -1,7 +1,7 @@
 import { Check, Plus, X } from 'lucide-react';
+import { ColorPickerSwatch } from '@/components/shared/color-picker-swatch';
 import { NumberInput } from '@/components/ui/number-input';
 import { cn } from '@/lib/utils';
-import { FibColorPopover } from './fib-color-popover';
 import type { FibLevelConfig } from '@/lib/drawings/fib.types';
 
 export function BoxCheck({ checked, onToggle, label }: { checked: boolean; onToggle: () => void; label?: string }) {
@@ -51,11 +51,12 @@ export function FibLevelsGrid({ levels, allowAddRemove, onUpdate, onRemove, onAd
                 lvl.enabled ? 'border-line text-ink' : 'border-line text-ink-muted',
               )}
             />
-            <FibColorPopover
-              color={lvl.color}
+            <ColorPickerSwatch
+              value={lvl.color}
+              label={`Level ${lvl.ratio} color`}
               disabled={!lvl.enabled}
+              size="sm"
               onChange={(c) => onUpdate(idx, { color: c })}
-              ariaLabel={`Level ${lvl.ratio} color`}
             />
             {allowAddRemove && levels.length > 1 && (
               <button

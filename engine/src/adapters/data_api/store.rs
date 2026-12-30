@@ -1,4 +1,5 @@
 use std::path::Path;
+use crate::adapters::platform::crypto_util::write_private_file_atomic;
 use crate::domain::chat::mask_api_key;
 use crate::domain::data_source::{
     DataSourceConfig, DataSourceKeyStatus, DataSourceKind,
@@ -6,10 +7,11 @@ use crate::domain::data_source::{
 };
 use crate::domain::data_source::presets::data_provider_presets;
 use crate::domain::market::ApiError;
-use crate::ports::secrets::CredentialStorePort;
+use crate::ports::secrets::{CredentialNamespace, CredentialStorePort};
 
 const CONFIG_FILE_NAME: &str = "data_source_config.json";
-const VAULT_SERVER_NAMESPACE: &str = "DATA_PROVIDER";
+const VAULT_SCOPE: &str = "provider";
+const LEGACY_VAULT_SCOPE: &str = "DATA_PROVIDER";
 
 pub fn load_data_source_config(app_dir: &Path) -> DataSourceConfig {
     let path = app_dir.join(CONFIG_FILE_NAME);
@@ -23,11 +25,10 @@ pub fn save_data_source_config(
     app_dir: &Path,
     cfg: &DataSourceConfig,
 ) -> Result<DataSourceConfig, ApiError> {
-    let _ = std::fs::create_dir_all(app_dir);
     let path = app_dir.join(CONFIG_FILE_NAME);
     let json = serde_json::to_string_pretty(cfg)
         .map_err(|e| ApiError::new("DATA_CONFIG_SERIALIZE", format!("Failed to serialize data source config: {e}")))?;
-    std::fs::write(&path, json)
+    write_private_file_atomic(&path, json.as_bytes())
         .map_err(|e| ApiError::new("DATA_CONFIG_WRITE", format!("Failed to write data source config: {e}")))?;
     Ok(cfg.clone())
 }
@@ -50,7 +51,8 @@ pub fn save_data_source_key(
     if key.chars().any(char::is_control) {
         return Err(ApiError::new("DATA_INVALID_KEY", "API key contains invalid control characters."));
     }
-    creds.save_password(VAULT_SERVER_NAMESPACE, provider.as_str(), key)?;
+    creds.save_secret(CredentialNamespace::DataProvider, VAULT_SCOPE, provider.as_str(), key)?;
+    let _ = creds.delete_secret(CredentialNamespace::LegacyProviderCompat, LEGACY_VAULT_SCOPE, provider.as_str());
     Ok(DataSourceKeyStatus {
         provider,
         configured: true,
@@ -66,8 +68,24 @@ pub fn load_data_source_key(
     if !provider.requires_api_key() {
         return Ok(None);
     }
-    let found = creds.load_password(VAULT_SERVER_NAMESPACE, provider.as_str())?;
-    Ok(found.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+    if let Some(found) = creds
+        .load_secret(CredentialNamespace::DataProvider, VAULT_SCOPE, provider.as_str())?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(found));
+    }
+    if let Some(legacy) = creds
+        .load_secret(CredentialNamespace::LegacyProviderCompat, LEGACY_VAULT_SCOPE, provider.as_str())?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        if creds.save_secret(CredentialNamespace::DataProvider, VAULT_SCOPE, provider.as_str(), &legacy).is_ok() {
+            let _ = creds.delete_secret(CredentialNamespace::LegacyProviderCompat, LEGACY_VAULT_SCOPE, provider.as_str());
+        }
+        return Ok(Some(legacy));
+    }
+    Ok(None)
 }
 
 pub fn delete_data_source_key(
@@ -75,7 +93,8 @@ pub fn delete_data_source_key(
     provider: DataSourceKind,
 ) -> Result<DataSourceKeyStatus, ApiError> {
     if provider.requires_api_key() {
-        creds.delete_password(VAULT_SERVER_NAMESPACE, provider.as_str())?;
+        creds.delete_secret(CredentialNamespace::DataProvider, VAULT_SCOPE, provider.as_str())?;
+        let _ = creds.delete_secret(CredentialNamespace::LegacyProviderCompat, LEGACY_VAULT_SCOPE, provider.as_str());
     }
     Ok(DataSourceKeyStatus {
         provider,

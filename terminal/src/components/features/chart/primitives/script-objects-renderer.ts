@@ -1,7 +1,7 @@
 import type { IChartApi, ISeriesApi, SeriesType, UTCTimestamp } from 'lightweight-charts';
 import type { Bar } from '@/lib/market/market.types';
 import type {
-  HlineStyleKind, ScriptEvalResult, ScriptLabelOutput, ShapeSizeKind,
+  HlineStyleKind, ScriptEvalResult, ScriptLabelOutput, ScriptLineOutput, ShapeSizeKind,
 } from '@/lib/script/script.types';
 
 const FONT_PX: Record<ShapeSizeKind, number> = { tiny: 9, small: 10, normal: 11, large: 12.5 };
@@ -57,10 +57,29 @@ export function resolveScriptX(
   return anchor.x + (estIdx - anchor.idx) * anchor.spacing;
 }
 
-function applyDash(ctx: CanvasRenderingContext2D, style: HlineStyleKind): void {
+export function applyScriptDash(ctx: CanvasRenderingContext2D, style: HlineStyleKind): void {
   if (style === 'dashed') ctx.setLineDash([5, 3]);
   else if (style === 'dotted') ctx.setLineDash([2, 2]);
   else ctx.setLineDash([]);
+}
+
+/** Resolves a Pine `line.new(...)` segment into pixel endpoints with left/right/both extension applied. */
+export function resolveScriptLineEndpoints(
+  ln: ScriptLineOutput, w: number, bars: readonly Bar[], chart: IChartApi,
+  series: ISeriesApi<SeriesType>, anchor: BarCoordAnchor | null,
+): { x1: number; y1: number; x2: number; y2: number } | null {
+  const rx1 = resolveScriptX(ln.x1, ln.xloc, bars, chart, anchor);
+  const rx2 = resolveScriptX(ln.x2, ln.xloc, bars, chart, anchor);
+  const ry1 = series.priceToCoordinate(ln.y1);
+  const ry2 = series.priceToCoordinate(ln.y2);
+  if (rx1 === null || rx2 === null || ry1 === null || ry2 === null) return null;
+  let x1 = rx1, y1 = Number(ry1), x2 = rx2, y2 = Number(ry2);
+  if (x2 < x1) { [x1, x2] = [x2, x1]; [y1, y2] = [y2, y1]; }
+  const dx = x2 - x1;
+  const slope = Math.abs(dx) > 1e-4 ? (y2 - y1) / dx : 0;
+  if ((ln.extend === 'left' || ln.extend === 'both') && Math.abs(dx) > 1e-4) { y1 += (0 - x1) * slope; x1 = 0; }
+  if ((ln.extend === 'right' || ln.extend === 'both') && Math.abs(dx) > 1e-4) { y2 += (w - x2) * slope; x2 = w; }
+  return { x1, y1, x2, y2 };
 }
 
 /** Draws Pine `box.new(...)` rectangles (bottom layer, behind candles so price stays unobstructed). */
@@ -94,7 +113,7 @@ export function drawScriptBoxes(
       if (bx.borderColor && bx.borderWidth > 0) {
         ctx.strokeStyle = bx.borderColor;
         ctx.lineWidth = bx.borderWidth;
-        applyDash(ctx, bx.borderStyle);
+        applyScriptDash(ctx, bx.borderStyle);
         ctx.strokeRect(cl + 0.5, top + 0.5, Math.max(0, rw - 1), Math.max(0, rh - 1));
       }
       if (bx.text && rw >= 20 && rh >= 11) {
@@ -121,22 +140,14 @@ export function drawScriptLines(
     const lines = res.lines;
     if (!lines || lines.length === 0) continue;
     for (const ln of lines) {
-      const rx1 = resolveScriptX(ln.x1, ln.xloc, bars, chart, anchor);
-      const rx2 = resolveScriptX(ln.x2, ln.xloc, bars, chart, anchor);
-      const ry1 = series.priceToCoordinate(ln.y1);
-      const ry2 = series.priceToCoordinate(ln.y2);
-      if (rx1 === null || rx2 === null || ry1 === null || ry2 === null) continue;
-      let x1 = rx1, y1 = Number(ry1), x2 = rx2, y2 = Number(ry2);
-      if (x2 < x1) { [x1, x2] = [x2, x1]; [y1, y2] = [y2, y1]; }
-      const dx = x2 - x1;
-      const slope = Math.abs(dx) > 1e-4 ? (y2 - y1) / dx : 0;
-      if ((ln.extend === 'left' || ln.extend === 'both') && Math.abs(dx) > 1e-4) { y1 += (0 - x1) * slope; x1 = 0; }
-      if ((ln.extend === 'right' || ln.extend === 'both') && Math.abs(dx) > 1e-4) { y2 += (w - x2) * slope; x2 = w; }
+      const pts = resolveScriptLineEndpoints(ln, w, bars, chart, series, anchor);
+      if (!pts) continue;
+      const { x1, y1, x2, y2 } = pts;
       if (Math.max(x1, x2) < -2 || Math.min(x1, x2) > w + 2 || Math.max(y1, y2) < -2 || Math.min(y1, y2) > h + 2) continue;
       ctx.save();
       ctx.strokeStyle = ln.color;
       ctx.lineWidth = ln.width;
-      applyDash(ctx, ln.style);
+      applyScriptDash(ctx, ln.style);
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       ctx.restore();
     }

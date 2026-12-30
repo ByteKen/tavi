@@ -15,15 +15,6 @@ pub enum TransportKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Quote {
-    pub symbol: String,
-    pub bid: f64,
-    pub ask: f64,
-    pub spread_pips: f64,
-    pub timestamp_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bar {
     pub time: i64,
     pub open: f64,
@@ -57,6 +48,8 @@ pub struct Position {
     pub take_profit: f64,
     #[serde(default)]
     pub profit: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_at_utc: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

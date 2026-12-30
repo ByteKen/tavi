@@ -2,8 +2,10 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
-pub use crate::domain::bridge_protocol::EconomicCalendarEvent;
+use crate::adapters::mt5::bridge::Mt5BridgeServer;
+pub use crate::domain::bridge_protocol::{EconomicCalendarEvent, BUNDLED_EA_VERSION};
 use crate::domain::context_v2::pois::MacroCalendarItem;
+use crate::domain::market::ApiError;
 use crate::use_cases::market_context::structure_indicators::parse_iso_to_unix_secs;
 
 const MT5_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
@@ -101,6 +103,37 @@ pub fn store_calendar_cache(week: &str, events: Vec<EconomicCalendarEvent>) -> E
         cached: false,
         notice: None,
         events,
+    }
+}
+
+/// Fetches an MT5 Economic Calendar week with fresh-cache hit, live bridge RPC, and stale-cache fallback.
+pub async fn fetch_calendar_week(
+    bridge: &Mt5BridgeServer,
+    week: &str,
+    force: bool,
+    timeout: Duration,
+) -> Result<EconomicCalendarResponse, ApiError> {
+    let (week_key, from_ts, to_ts) = week_utc_bounds(week, (now_epoch_ms() / 1000) as i64);
+    if !force {
+        if let Some(hit) = get_fresh_cached_calendar(week_key) {
+            return Ok(hit);
+        }
+    }
+    if !bridge.is_connected() {
+        return get_stale_cached_calendar(week_key, "MT5 offline — showing cached calendar snapshot.".into())
+            .ok_or_else(|| ApiError::new("MT5_NOT_CONNECTED", "Connect MetaTrader 5 to load the economic calendar."));
+    }
+    match bridge.request_calendar(week_key, from_ts, to_ts, timeout).await {
+        Ok(events) => Ok(store_calendar_cache(week_key, events)),
+        Err(err) => {
+            let msg = if err.code == "CALENDAR_TIMEOUT" {
+                format!("TaviBridge EA v{BUNDLED_EA_VERSION} did not respond in time. Restart Tavi if an older EA is still attached.")
+            } else {
+                err.message.clone()
+            };
+            get_stale_cached_calendar(week_key, format!("{msg} Showing cached snapshot."))
+                .ok_or_else(|| ApiError::new(&err.code, msg))
+        }
     }
 }
 

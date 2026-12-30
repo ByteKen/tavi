@@ -1,3 +1,4 @@
+import { isTauriRuntime, tauriInvoke as call } from '@/lib/tauri-ipc';
 import {
   extractErrorMessage,
   mapBrokerDeal,
@@ -31,7 +32,7 @@ import type {
   Timeframe,
 } from '@/lib/market/market.types';
 
-export { extractErrorMessage };
+export { extractErrorMessage, isTauriRuntime };
 export type {
   BrokerSymbolInfo,
   BrokerSymbolsCatalog,
@@ -42,15 +43,6 @@ export type {
   LiveTickEvent,
   SupervisorStatusDto,
 };
-
-export function isTauriRuntime(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-}
-
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
-}
 
 interface RawCachedBlotter {
   orders: RawBrokerOrder[];
@@ -200,17 +192,10 @@ export const mt5Client = {
     return mapped;
   },
 
-  async modifyPosition(ticket: string, sl: number, tp: number): Promise<void> {
-    await call('modify_broker_position', { ticket, sl, tp });
-  },
-
-  async closePosition(ticket: string, lots: number): Promise<void> {
-    await call('close_broker_position', { ticket, lots });
-  },
-
-  async cancelOrder(ticket: string): Promise<void> {
-    await call('cancel_broker_order', { ticket });
-  },
+  async modifyPosition(ticket: string, sl: number, tp: number): Promise<void> { await call('modify_broker_position', { ticket, sl, tp }); },
+  async closePosition(ticket: string, lots: number): Promise<void> { await call('close_broker_position', { ticket, lots }); },
+  async modifyOrder(ticket: string, price: number, sl: number, tp: number): Promise<void> { await call('modify_broker_order', { ticket, price, sl, tp }); },
+  async cancelOrder(ticket: string): Promise<void> { await call('cancel_broker_order', { ticket }); },
 
   async subscribeEvents(handlers: {
     onTick: (ev: LiveTickEvent) => void;
@@ -224,7 +209,7 @@ export const mt5Client = {
   }): Promise<() => void> {
     if (!isTauriRuntime()) return () => {};
     const { listen } = await import('@tauri-apps/api/event');
-    const unsubs = await Promise.all([
+    const results = await Promise.allSettled([
       listen<LiveTickEvent>('tavi://tick', (e) => handlers.onTick(e.payload)),
       listen<LiveAccountEvent>('tavi://account', (e) => handlers.onAccount(e.payload)),
       listen<RawBrokerPosition[]>('tavi://positions', (e) =>
@@ -242,8 +227,16 @@ export const mt5Client = {
         handlers.onStatus(Boolean(e.payload?.connected)),
       ),
     ]);
-    return () => {
-      for (const unsub of unsubs) unsub();
-    };
+    const unsubs: Array<() => void> = [];
+    let firstErr: unknown = null;
+    for (const r of results) {
+      if (r.status === 'fulfilled') unsubs.push(r.value);
+      else if (firstErr === null) firstErr = r.reason;
+    }
+    if (firstErr !== null) {
+      for (const u of unsubs) u();
+      throw firstErr;
+    }
+    return () => { for (const unsub of unsubs) unsub(); };
   },
 };

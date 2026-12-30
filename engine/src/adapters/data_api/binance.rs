@@ -2,6 +2,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde_json::Value;
+use crate::adapters::data_api::provider_helpers::{
+    now_epoch_ms, parse_json_f64 as parse_f64, read_capped_body, validate_path_segment, MAX_API_BODY_BYTES,
+};
 use crate::domain::data_source::{to_binance_symbol, DataSourceKind, DataSourceTestResult, DataTickPayload};
 use crate::domain::market::{ApiError, Bar, BrokerSymbolInfo, BrokerSymbolsCatalog};
 use crate::use_cases::market_context::structure::symbol_pip_size;
@@ -38,10 +41,6 @@ pub fn parse_binance_klines(val: &Value) -> Vec<Bar> {
     bars
 }
 
-fn parse_f64(v: &Value) -> f64 {
-    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())).unwrap_or(0.0)
-}
-
 async fn get_json_with_fallback(client: &Client, path_and_query: &str, symbol: &str) -> Result<Value, ApiError> {
     let mut last_err = ApiError::new("BINANCE_HTTP", "Binance request failed.");
     for base in BINANCE_BASES {
@@ -49,7 +48,7 @@ async fn get_json_with_fallback(client: &Client, path_and_query: &str, symbol: &
         match client.get(&url).send().await {
             Ok(resp) => {
                 let status = resp.status();
-                let body = resp.text().await.unwrap_or_default();
+                let body = read_capped_body(resp, MAX_API_BODY_BYTES).await;
                 if status.is_success() {
                     return serde_json::from_str::<Value>(&body)
                         .map_err(|e| ApiError::new("BINANCE_PARSE", format!("Invalid Binance JSON: {e}")));
@@ -73,7 +72,8 @@ async fn get_json_with_fallback(client: &Client, path_and_query: &str, symbol: &
 pub async fn fetch_history(
     client: &Client, symbol: &str, timeframe: &str, count: u32, before_time: Option<i64>,
 ) -> Result<Vec<Bar>, ApiError> {
-    let (b_sym, interval) = (to_binance_symbol(symbol), map_binance_interval(timeframe));
+    let raw_sym = to_binance_symbol(symbol);
+    let (b_sym, interval) = (validate_path_segment(&raw_sym, "Binance")?, map_binance_interval(timeframe));
     let goal = count.clamp(1, 5_000) as usize;
     let mut collected: Vec<Bar> = Vec::with_capacity(goal);
     let mut cursor_ms = before_time.filter(|&t| t > 0).map(|t| t.saturating_mul(1000).saturating_sub(1));
@@ -99,7 +99,8 @@ pub async fn fetch_history(
 }
 
 pub async fn fetch_quote(client: &Client, symbol: &str, timeframe: &str) -> Result<DataTickPayload, ApiError> {
-    let (b_sym, interval) = (to_binance_symbol(symbol), map_binance_interval(timeframe));
+    let raw_sym = to_binance_symbol(symbol);
+    let (b_sym, interval) = (validate_path_segment(&raw_sym, "Binance")?, map_binance_interval(timeframe));
     let book_path = format!("/api/v3/ticker/bookTicker?symbol={b_sym}");
     let kline_path = format!("/api/v3/klines?symbol={b_sym}&interval={interval}&limit=1");
     let (book_res, kline_res) = tokio::join!(
@@ -120,9 +121,7 @@ pub async fn fetch_quote(client: &Client, symbol: &str, timeframe: &str) -> Resu
 
     let pip = symbol_pip_size(symbol).max(1e-6);
     let spread_pips = ((ask - bid).max(0.0) / pip * 10.0).round() / 10.0;
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    Ok(DataTickPayload { symbol: symbol.to_string(), bid, ask, spread_pips, timestamp_ms: now_ms, bar })
+    Ok(DataTickPayload { symbol: symbol.to_string(), bid, ask, spread_pips, timestamp_ms: now_epoch_ms(), bar })
 }
 
 pub async fn search_symbols(client: &Client, query: &str, limit: u32) -> Result<BrokerSymbolsCatalog, ApiError> {

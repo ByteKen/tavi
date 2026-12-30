@@ -1,32 +1,8 @@
-import { resolveScriptX } from './script-objects-renderer';
+import { applyScriptDash, resolveScriptLineEndpoints, resolveScriptX } from './script-objects-renderer';
 import type { IChartApi, ISeriesApi, SeriesType } from 'lightweight-charts';
 import type { Bar } from '@/lib/market/market.types';
-import type { HlineStyleKind, ScriptEvalResult, ScriptLineOutput } from '@/lib/script/script.types';
+import type { ScriptEvalResult } from '@/lib/script/script.types';
 import type { BarCoordAnchor } from './script-objects-renderer';
-
-function applyDash(ctx: CanvasRenderingContext2D, style: HlineStyleKind): void {
-  if (style === 'dashed') ctx.setLineDash([5, 3]);
-  else if (style === 'dotted') ctx.setLineDash([2, 2]);
-  else ctx.setLineDash([]);
-}
-
-function resolveLineEndpoints(
-  ln: ScriptLineOutput, w: number, bars: readonly Bar[], chart: IChartApi,
-  series: ISeriesApi<SeriesType>, anchor: BarCoordAnchor | null,
-): { x1: number; y1: number; x2: number; y2: number } | null {
-  const rx1 = resolveScriptX(ln.x1, ln.xloc, bars, chart, anchor);
-  const rx2 = resolveScriptX(ln.x2, ln.xloc, bars, chart, anchor);
-  const ry1 = series.priceToCoordinate(ln.y1);
-  const ry2 = series.priceToCoordinate(ln.y2);
-  if (rx1 === null || rx2 === null || ry1 === null || ry2 === null) return null;
-  let x1 = rx1, y1 = Number(ry1), x2 = rx2, y2 = Number(ry2);
-  if (x2 < x1) { [x1, x2] = [x2, x1]; [y1, y2] = [y2, y1]; }
-  const dx = x2 - x1;
-  const slope = Math.abs(dx) > 1e-4 ? (y2 - y1) / dx : 0;
-  if ((ln.extend === 'left' || ln.extend === 'both') && Math.abs(dx) > 1e-4) { y1 += (0 - x1) * slope; x1 = 0; }
-  if ((ln.extend === 'right' || ln.extend === 'both') && Math.abs(dx) > 1e-4) { y2 += (w - x2) * slope; x2 = w; }
-  return { x1, y1, x2, y2 };
-}
 
 /** Draws Pine `linefill.new(line1, line2, color)` shaded regions between two script lines. */
 export function drawScriptLinefills(
@@ -44,8 +20,8 @@ export function drawScriptLinefills(
       const l1 = byId.get(lf.line1Id);
       const l2 = byId.get(lf.line2Id);
       if (!l1 || !l2) continue;
-      const p1 = resolveLineEndpoints(l1, w, bars, chart, series, anchor);
-      const p2 = resolveLineEndpoints(l2, w, bars, chart, series, anchor);
+      const p1 = resolveScriptLineEndpoints(l1, w, bars, chart, series, anchor);
+      const p2 = resolveScriptLineEndpoints(l2, w, bars, chart, series, anchor);
       if (!p1 || !p2) continue;
       const minX = Math.min(p1.x1, p1.x2, p2.x1, p2.x2);
       const maxX = Math.max(p1.x1, p1.x2, p2.x1, p2.x2);
@@ -112,7 +88,7 @@ export function drawScriptPolylines(
       if (pl.lineColor && pl.lineWidth > 0) {
         ctx.strokeStyle = pl.lineColor;
         ctx.lineWidth = pl.lineWidth;
-        applyDash(ctx, pl.lineStyle);
+        applyScriptDash(ctx, pl.lineStyle);
         ctx.stroke();
       }
       ctx.restore();

@@ -1,17 +1,11 @@
 use crate::domain::context_v2::MarketStatusSnapshot;
+use crate::domain::data_source::router::{classify_symbol, SymbolAssetClass};
 use crate::domain::market::Bar;
 use crate::domain::structure::LiveQuoteSnapshot;
-use crate::use_cases::market_context::structure_indicators::normalize_timeframe;
-
-const DAY_SECS: i64 = 86_400;
+use crate::domain::time::{timeframe_seconds, DAY_SECS};
 
 pub fn is_crypto_symbol(symbol: &str) -> bool {
-    let s = symbol.trim().to_ascii_uppercase();
-    const CRYPTO_PREFIXES: &[&str] = &[
-        "BTC", "ETH", "SOL", "XRP", "DOGE", "ADA", "BNB", "LTC", "AVAX", "DOT", "LINK", "TON",
-        "TRX", "SHIB", "BCH", "MATIC", "POL", "UNI", "ATOM", "NEAR", "SUI", "APT", "PEPE",
-    ];
-    CRYPTO_PREFIXES.iter().any(|p| s.starts_with(p))
+    classify_symbol(symbol) == SymbolAssetClass::Crypto
 }
 
 pub fn utc_weekday_index(utc_sec: i64) -> i64 {
@@ -31,17 +25,7 @@ pub fn utc_weekday_name(utc_sec: i64) -> &'static str {
 }
 
 pub fn timeframe_to_secs(tf: &str) -> i64 {
-    match normalize_timeframe(tf) {
-        "1m" => 60,
-        "5m" => 300,
-        "15m" => 900,
-        "30m" => 1_800,
-        "1H" => 3_600,
-        "4H" => 14_400,
-        "1D" => 86_400,
-        "1W" => 604_800,
-        _ => 900,
-    }
+    timeframe_seconds(tf)
 }
 
 pub fn format_age_human(age_sec: i64) -> String {

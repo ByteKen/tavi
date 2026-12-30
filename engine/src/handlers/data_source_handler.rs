@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use tauri::State;
+use tauri::{State, WebviewWindow};
 use crate::adapters::{
     brand_logo_cache::get_or_fetch_brand_logo,
     data_api::{
@@ -20,17 +20,6 @@ use crate::handlers::backtest_handler::BacktestWarehouseState;
 use crate::handlers::terminal_handler::AppState;
 
 pub struct DataSourceRuntimeState(pub Arc<DataApiRuntime>);
-
-pub async fn fetch_active_source_history(
-    state: &AppState,
-    data_rt: &DataApiRuntime,
-    symbol: &str,
-    timeframe: &str,
-    count: u32,
-    before_time: Option<i64>,
-) -> Result<(Vec<Bar>, DataSourceKind), ApiError> {
-    dispatch::fetch_routed_history(state, data_rt, symbol, timeframe, count, before_time).await
-}
 
 #[tauri::command]
 pub async fn get_data_source_settings(
@@ -66,11 +55,15 @@ pub async fn save_data_source_settings(
 
 #[tauri::command]
 pub async fn save_data_source_api_key(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     data_rt: State<'_, DataSourceRuntimeState>,
     provider: DataSourceKind,
     api_key: String,
 ) -> Result<DataSourceKeyStatus, ApiError> {
+    if window.label() != "main" {
+        return Err(ApiError::new("FORBIDDEN_WINDOW", "Data API keys can only be modified from the main window."));
+    }
     let creds = Arc::clone(&state.credentials);
     let res = tokio::task::spawn_blocking(move || save_data_source_key(creds.as_ref(), provider, &api_key))
         .await
@@ -89,10 +82,14 @@ pub async fn save_data_source_api_key(
 
 #[tauri::command]
 pub async fn delete_data_source_api_key(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     data_rt: State<'_, DataSourceRuntimeState>,
     provider: DataSourceKind,
 ) -> Result<DataSourceKeyStatus, ApiError> {
+    if window.label() != "main" {
+        return Err(ApiError::new("FORBIDDEN_WINDOW", "Data API keys can only be modified from the main window."));
+    }
     let creds = Arc::clone(&state.credentials);
     let res = tokio::task::spawn_blocking(move || delete_data_source_key(creds.as_ref(), provider))
         .await
@@ -151,7 +148,7 @@ pub async fn fetch_market_history(
     before_time: Option<i64>,
 ) -> Result<Vec<Bar>, ApiError> {
     let req_count = count.unwrap_or(1_500);
-    let (bars, resolved) = fetch_active_source_history(&state, &data_rt.0, &symbol, &timeframe, req_count, before_time).await?;
+    let (bars, resolved) = dispatch::fetch_routed_history(&state, &data_rt.0, &symbol, &timeframe, req_count, before_time).await?;
     if !bars.is_empty() {
         let wh_sym = warehouse_symbol_key(resolved, &symbol);
         let (wh, tf_wh, b_wh) = (Arc::clone(&warehouse.0), timeframe.clone(), bars.clone());

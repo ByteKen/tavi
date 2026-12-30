@@ -1,8 +1,12 @@
 use std::time::Instant;
 use reqwest::Client;
 use serde_json::Value;
+use crate::adapters::data_api::provider_helpers::{
+    now_epoch_ms, now_epoch_secs, parse_json_f64 as pf, read_capped_body,
+    to_rfc3339_utc as to_rfc3339, validate_path_segment, MAX_API_BODY_BYTES,
+};
 use crate::domain::data_source::{
-    format_utc_datetime, parse_utc_datetime, timeframe_seconds, to_alpaca_symbol,
+    parse_utc_datetime, timeframe_seconds, to_alpaca_symbol,
     DataSourceKind, DataSourceTestResult, DataTickPayload,
 };
 use crate::domain::market::{ApiError, Bar, BrokerSymbolInfo, BrokerSymbolsCatalog};
@@ -52,14 +56,6 @@ pub fn parse_alpaca_bars(val: &Value) -> Vec<Bar> {
     bars
 }
 
-fn pf(v: &Value) -> f64 {
-    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())).unwrap_or(0.0)
-}
-
-fn to_rfc3339(ts: i64) -> String {
-    format!("{}Z", format_utc_datetime(ts).replace(' ', "T"))
-}
-
 async fn get_authed(client: &Client, raw_key: &str, url: &str) -> Result<Value, ApiError> {
     let (key_id, secret) = split_alpaca_credentials(raw_key)?;
     let resp = client.get(url)
@@ -68,7 +64,7 @@ async fn get_authed(client: &Client, raw_key: &str, url: &str) -> Result<Value, 
         .send().await
         .map_err(|e| ApiError::new("ALPACA_NET", format!("Alpaca network error: {e}")))?;
     let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_capped_body(resp, MAX_API_BODY_BYTES).await;
     if status.as_u16() == 401 || status.as_u16() == 403 {
         return Err(ApiError::new("ALPACA_AUTH", "Alpaca rejected the API key. Check KEY_ID:SECRET_KEY in Settings -> Data Sources."));
     }
@@ -87,10 +83,11 @@ async fn get_authed(client: &Client, raw_key: &str, url: &str) -> Result<Value, 
 pub async fn fetch_history(
     client: &Client, raw_key: &str, symbol: &str, timeframe: &str, count: u32, before_time: Option<i64>,
 ) -> Result<Vec<Bar>, ApiError> {
-    let sym = to_alpaca_symbol(symbol);
+    let raw_sym = to_alpaca_symbol(symbol);
+    let sym = validate_path_segment(&raw_sym, "Alpaca")?;
     let tf = map_alpaca_timeframe(timeframe);
     let lim = count.clamp(1, 5_000);
-    let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now_s = now_epoch_secs();
     let end_s = before_time.filter(|&t| t > 0).map(|t| t.saturating_sub(1)).unwrap_or(now_s);
     // Look back wide enough to span weekends & overnight equity sessions
     let span_s = timeframe_seconds(timeframe).saturating_mul((lim as i64).saturating_mul(6)).clamp(86_400 * 10, 86_400 * 1_800);
@@ -103,7 +100,8 @@ pub async fn fetch_history(
 }
 
 pub async fn fetch_quote(client: &Client, raw_key: &str, symbol: &str, timeframe: &str) -> Result<DataTickPayload, ApiError> {
-    let sym = to_alpaca_symbol(symbol);
+    let raw_sym = to_alpaca_symbol(symbol);
+    let sym = validate_path_segment(&raw_sym, "Alpaca")?;
     let url = format!("{ALPACA_DATA_BASE}/stocks/{sym}/snapshot?feed=iex");
     let val = get_authed(client, raw_key, &url).await?;
     let trade_px = pf(&val["latestTrade"]["p"]);
@@ -116,7 +114,7 @@ pub async fn fetch_quote(client: &Client, raw_key: &str, symbol: &str, timeframe
     }
     let mb = &val["minuteBar"];
     let tf_s = timeframe_seconds(timeframe).max(60);
-    let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now_s = now_epoch_secs();
     let bar_t = mb.get("t").and_then(Value::as_str).and_then(parse_utc_datetime).map(|t| (t / tf_s) * tf_s).unwrap_or((now_s / tf_s) * tf_s);
     let o = pf(&mb["o"]);
     let bar = if o > 0.0 {
@@ -125,8 +123,7 @@ pub async fn fetch_quote(client: &Client, raw_key: &str, symbol: &str, timeframe
         Bar { time: bar_t, open: bid, high: bid, low: bid, close: bid, volume: 0 }
     };
     let spread_pips = ((ask - bid).max(0.0) * 100.0 * 10.0).round() / 10.0;
-    let ts_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    Ok(DataTickPayload { symbol: symbol.into(), bid, ask, spread_pips, timestamp_ms: ts_ms, bar })
+    Ok(DataTickPayload { symbol: symbol.into(), bid, ask, spread_pips, timestamp_ms: now_epoch_ms(), bar })
 }
 
 pub fn search_symbols(query: &str, limit: u32) -> BrokerSymbolsCatalog {

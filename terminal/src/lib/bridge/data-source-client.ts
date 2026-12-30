@@ -1,4 +1,4 @@
-import { isTauriRuntime } from '@/lib/bridge/mt5-client';
+import { isTauriRuntime, tauriInvoke as call } from '@/lib/tauri-ipc';
 import type { BrokerSymbolsCatalog } from '@/lib/bridge/mt5-mappers';
 import type { Bar, SymbolCode, Timeframe } from '@/lib/market/market.types';
 
@@ -132,11 +132,6 @@ export const DEFAULT_DATA_PROVIDER_PRESETS: DataProviderPreset[] = [
     defaultSymbols: ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY'],
   },
 ];
-
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
-}
 
 export const dataSourceClient = {
   isNative: isTauriRuntime,

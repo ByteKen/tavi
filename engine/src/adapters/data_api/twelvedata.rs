@@ -1,7 +1,10 @@
 use std::time::Instant;
 use reqwest::Client;
 use serde_json::Value;
-use crate::adapters::data_api::td_guard as td_guard;
+use crate::adapters::data_api::provider_helpers::{
+    now_epoch_ms, parse_json_f64 as parse_f64, read_capped_body, MAX_API_BODY_BYTES,
+};
+use crate::adapters::data_api::td_guard;
 use crate::domain::data_source::{
     format_utc_datetime, parse_utc_datetime, to_twelvedata_symbol, DataSourceKind,
     DataSourceTestResult, DataTickPayload,
@@ -48,10 +51,6 @@ pub fn parse_twelvedata_series(val: &Value) -> Result<Vec<Bar>, ApiError> {
     Ok(bars)
 }
 
-fn parse_f64(v: &Value) -> f64 {
-    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())).unwrap_or(0.0)
-}
-
 async fn get_authed(client: &Client, api_key: &str, url: &str) -> Result<(Value, Option<u32>), ApiError> {
     let resp = client
         .get(url)
@@ -61,7 +60,7 @@ async fn get_authed(client: &Client, api_key: &str, url: &str) -> Result<(Value,
         .map_err(|e| ApiError::new("TWELVEDATA_NET", format!("Twelve Data network error: {e}")))?;
     let status = resp.status();
     let credits_left = resp.headers().get("api-credits-left").and_then(|h| h.to_str().ok()).and_then(|s| s.trim().parse::<u32>().ok());
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_capped_body(resp, MAX_API_BODY_BYTES).await;
     if status.as_u16() == 429 {
         td_guard::record_rate_limited(60);
         return Err(ApiError::new("TWELVEDATA_RATE_LIMIT", "Twelve Data minute/daily credit limit reached. Waiting before next update."));
@@ -136,9 +135,7 @@ pub async fn fetch_quote(
     };
     let bar = bars.into_iter().last()
         .ok_or_else(|| ApiError::new("TWELVEDATA_EMPTY", format!("No recent bars returned by Twelve Data for {symbol}.")))?;
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    Ok((DataTickPayload { symbol: symbol.to_string(), bid: bar.close, ask: bar.close, spread_pips: 0.0, timestamp_ms: now_ms, bar }, credits))
+    Ok((DataTickPayload { symbol: symbol.to_string(), bid: bar.close, ask: bar.close, spread_pips: 0.0, timestamp_ms: now_epoch_ms(), bar }, credits))
 }
 
 pub async fn search_symbols(client: &Client, api_key: &str, query: &str, limit: u32) -> Result<BrokerSymbolsCatalog, ApiError> {

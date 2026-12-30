@@ -38,6 +38,7 @@ export interface RawBrokerDeal {
   exit: number;
   realizedPnl: number;
   rMultiple: number;
+  openedAtUtc?: string | null;
   closedAtUtc: string;
   note?: string | null;
 }
@@ -170,6 +171,7 @@ export function mapBrokerDeal(raw: RawBrokerDeal): TradeHistoryRecord | null {
     exit: Number(raw.exit) || 0,
     realizedPnl: Number((Number(raw.realizedPnl) || 0).toFixed(2)),
     rMultiple: Number((Number(raw.rMultiple) || 0).toFixed(2)),
+    openedAtUtc: raw.openedAtUtc || undefined,
     closedAtUtc: raw.closedAtUtc || new Date().toISOString(),
     note: raw.note ?? undefined,
   };

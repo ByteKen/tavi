@@ -1,4 +1,4 @@
-import { isTauriRuntime } from './mt5-client';
+import { isTauriRuntime, tauriInvoke as call } from '@/lib/tauri-ipc';
 import type {
   AgentServerTelemetry,
   AgentStreamConfig,
@@ -15,11 +15,6 @@ export type * from './agent-client.types';
 export type * from './agent-context-v2.types';
 export type { AiChartPlan } from './ai-chart-plan.types';
 export { isMarketContextV2, toOverlayStructure } from './agent-context-utils';
-
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
-}
 
 export const agentClient = {
   isNative: isTauriRuntime,

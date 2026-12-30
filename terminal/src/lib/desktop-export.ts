@@ -104,3 +104,30 @@ export async function exportDataUrlFile(dataUrl: string, filename: string): Prom
     return { status: 'error', error: extractErrorMessage(err) };
   }
 }
+
+export async function dataUrlToPngBlob(dataUrl: string): Promise<Blob> {
+  const res = await fetch(dataUrl);
+  return res.blob();
+}
+
+/**
+ * Copies a PNG data URL to the system clipboard, passing `Promise<Blob>` synchronously into
+ * `ClipboardItem` so macOS WKWebView preserves transient user activation across Share Studio & Journal.
+ */
+export async function copyPngDataUrlToClipboard(dataUrl: string): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    return false;
+  }
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': dataUrlToPngBlob(dataUrl) })]);
+    return true;
+  } catch {
+    try {
+      const blob = await dataUrlToPngBlob(dataUrl);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}

@@ -7,7 +7,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Notify;
 use crate::adapters::agent::hub::AgentHub;
 use crate::adapters::alert_engine::AlertEngine;
-use crate::adapters::data_api::poller::{emit_data_tick, load_key_async, wait_or_wake, DataApiRuntime};
+use crate::adapters::data_api::poller::{emit_data_tick, error_backoff_delay, wait_or_wake, DataApiRuntime};
 use crate::adapters::data_api::td_guard as td_guard;
 use crate::adapters::data_api::twelvedata::{fetch_quote, map_twelvedata_interval};
 use crate::adapters::ws::codec::{
@@ -74,8 +74,10 @@ pub fn parse_td_ws_message(text: &str, expected_td_sym: &str) -> TdWsEvent {
 }
 
 async fn write_ws_frame(ws: &mut Upgraded, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
-    ws.write_all(&encode_masked_ws_frame(opcode, payload, next_ws_mask())).await?;
-    ws.flush().await
+    tokio::time::timeout(Duration::from_secs(10), async {
+        ws.write_all(&encode_masked_ws_frame(opcode, payload, next_ws_mask())).await?;
+        ws.flush().await
+    }).await.map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "WS write timed out"))?
 }
 
 /// Hybrid Twelve Data live loop: tries RFC 6455 WebSocket first (0 REST credits), then falls back to quota-paced REST.
@@ -83,7 +85,7 @@ pub(crate) async fn run_twelvedata_cycle(
     rt: &Arc<DataApiRuntime>, gen: u64, orig_sym: &str, raw: &str, tf: &str,
     app: &AppHandle, creds: &Arc<dyn CredentialStorePort>, hub: &Arc<AgentHub>, alerts: &Arc<AlertEngine>,
 ) {
-    let Some(k) = load_key_async(creds, DataSourceKind::TwelveData).await else {
+    let Some(k) = rt.cached_key(creds, DataSourceKind::TwelveData).await else {
         rt.record_api_health(Some(DataSourceKind::TwelveData), false, false, "Add Twelve Data API key in Settings -> Data Sources".into(), None, Some("API key not configured".into()));
         wait_or_wake(rt, gen, Duration::from_secs(15)).await;
         return;
@@ -92,12 +94,11 @@ pub(crate) async fn run_twelvedata_cycle(
     if !td_guard::is_ws_unsupported(&td_sym) {
         wait_or_wake(rt, gen, Duration::from_millis(800)).await;
         if rt.generation.load(Ordering::SeqCst) != gen { return; }
-        let outcome = run_twelvedata_ws_session(
+        match run_twelvedata_ws_session(
             &rt.ws_http, &k, orig_sym, &td_sym, tf, &rt.generation, gen, &rt.notify,
             || rt.record_api_health(Some(DataSourceKind::TwelveData), true, true, format!("Twelve Data WS · {td_sym}"), None, None),
             |tick| emit_data_tick(app, hub, alerts, &tick),
-        ).await;
-        match outcome {
+        ).await {
             TdWsOutcome::Interrupted => return,
             TdWsOutcome::Disconnected(_) => { wait_or_wake(rt, gen, Duration::from_secs(4)).await; return; }
             TdWsOutcome::PlanUnsupported => td_guard::mark_ws_unsupported(&td_sym),
@@ -119,7 +120,7 @@ pub(crate) async fn run_twelvedata_cycle(
             if !next_rem.is_zero() { wait = next_rem; }
         }
         Err(e) => {
-            if e.code == "TWELVEDATA_RATE_LIMIT" { wait = Duration::from_secs(60); }
+            wait = if e.code == "TWELVEDATA_RATE_LIMIT" { Duration::from_secs(60) } else { error_backoff_delay(&e.code, &e.message, wait) };
             rt.record_api_health(Some(DataSourceKind::TwelveData), false, false, e.message.clone(), None, Some(e.message));
         }
     }
@@ -141,28 +142,28 @@ where
         .header("Sec-WebSocket-Version", "13").header("Sec-WebSocket-Key", &ws_key);
     let resp = tokio::select! {
         _ = notify.notified() => return TdWsOutcome::Interrupted,
-        res = req.send() => match res { Ok(r) => r, Err(e) => return TdWsOutcome::Disconnected(format!("WS connect error: {e}")) },
+        res = tokio::time::timeout(Duration::from_secs(15), req.send()) => match res {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => return TdWsOutcome::Disconnected(format!("WS connect error: {e}")),
+            Err(_) => return TdWsOutcome::Disconnected("WS connect timed out".into()),
+        },
     };
-    if matches!(resp.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::PAYMENT_REQUIRED) {
-        return TdWsOutcome::PlanUnsupported;
-    }
-    if resp.status() != StatusCode::SWITCHING_PROTOCOLS {
-        return TdWsOutcome::Disconnected(format!("WS upgrade rejected ({})", resp.status()));
-    }
+    if matches!(resp.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::PAYMENT_REQUIRED) { return TdWsOutcome::PlanUnsupported; }
+    if resp.status() != StatusCode::SWITCHING_PROTOCOLS { return TdWsOutcome::Disconnected(format!("WS upgrade rejected ({})", resp.status())); }
     let actual_accept = resp.headers().get("sec-websocket-accept").and_then(|v| v.to_str().ok()).unwrap_or("");
-    if actual_accept.trim() != compute_ws_accept_key(&ws_key) {
-        return TdWsOutcome::Disconnected("WS accept key mismatch".into());
-    }
-    let mut ws = match resp.upgrade().await { Ok(u) => u, Err(e) => return TdWsOutcome::Disconnected(format!("WS upgrade failed: {e}")) };
+    if actual_accept.trim() != compute_ws_accept_key(&ws_key) { return TdWsOutcome::Disconnected("WS accept key mismatch".into()); }
+    let mut ws = match tokio::time::timeout(Duration::from_secs(10), resp.upgrade()).await {
+        Ok(Ok(u)) => u,
+        Ok(Err(e)) => return TdWsOutcome::Disconnected(format!("WS upgrade failed: {e}")),
+        Err(_) => return TdWsOutcome::Disconnected("WS upgrade timed out".into()),
+    };
     let sub_msg = serde_json::json!({ "action": "subscribe", "params": { "symbols": td_sym } }).to_string();
-    if write_ws_frame(&mut ws, 0x1, sub_msg.as_bytes()).await.is_err() {
-        return TdWsOutcome::Disconnected("WS subscribe send failed".into());
-    }
+    if write_ws_frame(&mut ws, 0x1, sub_msg.as_bytes()).await.is_err() { return TdWsOutcome::Disconnected("WS subscribe send failed".into()); }
 
     let interval = map_twelvedata_interval(tf);
     let (tf_secs, pip) = (timeframe_seconds(tf).max(60), symbol_pip_size(orig_sym).max(1e-6));
     let mut current_bar = td_guard::lookup_series(td_sym, interval, None, 1, true).and_then(|(b, _)| b.into_iter().last());
-    let (mut subscribed, mut on_conn) = (false, Some(on_connected));
+    let (mut subscribed, mut on_conn, mut last_rx) = (false, Some(on_connected), tokio::time::Instant::now());
     let mut hb = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_secs(10), Duration::from_secs(10));
     hb.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let sub_deadline = tokio::time::sleep(Duration::from_secs(8));
@@ -173,11 +174,16 @@ where
             _ = notify.notified() => { let _ = write_ws_frame(&mut ws, 0x8, &[]).await; return TdWsOutcome::Interrupted; }
             _ = &mut sub_deadline, if !subscribed => { let _ = write_ws_frame(&mut ws, 0x8, &[]).await; return TdWsOutcome::PlanUnsupported; }
             _ = hb.tick(), if subscribed => {
+                if last_rx.elapsed() > Duration::from_secs(45) {
+                    return TdWsOutcome::Disconnected("WS silent timeout".into());
+                }
                 if write_ws_frame(&mut ws, 0x1, br#"{"action":"heartbeat"}"#).await.is_err() {
                     return TdWsOutcome::Disconnected("WS heartbeat failed".into());
                 }
             }
-            frame = read_ws_frame(&mut ws) => match frame {
+            frame = read_ws_frame(&mut ws) => {
+                last_rx = tokio::time::Instant::now();
+                match frame {
                 Ok(WsFrame::Ping(p)) => { let _ = write_ws_frame(&mut ws, 0xA, &p).await; }
                 Ok(WsFrame::Close) => return if subscribed { TdWsOutcome::Disconnected("WS closed".into()) } else { TdWsOutcome::PlanUnsupported },
                 Ok(WsFrame::Text(txt)) => match parse_td_ws_message(&txt, td_sym) {
@@ -208,6 +214,7 @@ where
                 },
                 Ok(WsFrame::Other) => {}
                 Err(e) => return TdWsOutcome::Disconnected(format!("WS read error: {e}")),
+                }
             }
         }
     }

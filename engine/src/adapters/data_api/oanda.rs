@@ -1,11 +1,23 @@
-use std::time::Instant;
+use std::sync::{atomic::Ordering, Arc};
+use std::time::{Duration, Instant};
+use futures_util::StreamExt;
 use reqwest::{Client, Response};
 use serde_json::Value;
+use tauri::AppHandle;
+use crate::adapters::agent::hub::AgentHub;
+use crate::adapters::alert_engine::AlertEngine;
+use crate::adapters::data_api::poller::{emit_data_tick, error_backoff_delay, wait_or_wake, DataApiRuntime};
+use crate::adapters::data_api::provider_helpers::{
+    now_epoch_ms, parse_json_f64 as parse_f64, read_capped_body, validate_path_segment, MAX_API_BODY_BYTES,
+};
 use crate::domain::data_source::{
-    to_oanda_instrument, DataSourceKind, DataSourceTestResult, DataTickPayload, OandaEnvironment,
+    timeframe_seconds, to_oanda_instrument, DataSourceKind, DataSourceTestResult, DataTickPayload, OandaEnvironment,
 };
 use crate::domain::market::{ApiError, Bar, BrokerSymbolInfo, BrokerSymbolsCatalog};
+use crate::ports::secrets::CredentialStorePort;
 use crate::use_cases::market_context::structure::symbol_pip_size;
+
+const MAX_OANDA_STREAM_BUF_BYTES: usize = 256 * 1024;
 
 pub fn map_oanda_granularity(tf: &str) -> &'static str {
     match tf.trim() {
@@ -55,21 +67,13 @@ fn parse_unix_ms(v: &Value) -> Option<u64> {
     v.as_f64().or_else(|| v.as_str()?.trim().parse::<f64>().ok()).map(|f| (f * 1000.0) as u64)
 }
 
-fn parse_f64(v: &Value) -> f64 {
-    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())).unwrap_or(0.0)
-}
-
-fn now_epoch_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
 async fn get_authed_json(client: &Client, api_key: &str, url: &str) -> Result<Value, ApiError> {
     let resp = client.get(url)
         .header("Authorization", format!("Bearer {}", api_key.trim()))
         .header("Accept-Datetime-Format", "UNIX")
         .send().await.map_err(|e| ApiError::new("OANDA_NET", format!("OANDA network error: {e}")))?;
     let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_capped_body(resp, MAX_API_BODY_BYTES).await;
     if status.as_u16() == 401 || status.as_u16() == 403 {
         return Err(ApiError::new("OANDA_AUTH", "OANDA rejected the API token. Verify token and Practice/Live mode."));
     }
@@ -91,7 +95,8 @@ pub async fn fetch_primary_account_id(client: &Client, api_key: &str, env: Oanda
 pub async fn fetch_history(
     client: &Client, api_key: &str, env: OandaEnvironment, symbol: &str, timeframe: &str, count: u32, before_time: Option<i64>,
 ) -> Result<Vec<Bar>, ApiError> {
-    let (inst, gran) = (to_oanda_instrument(symbol), map_oanda_granularity(timeframe));
+    let raw_inst = to_oanda_instrument(symbol);
+    let (inst, gran) = (validate_path_segment(&raw_inst, "OANDA")?, map_oanda_granularity(timeframe));
     let mut url = format!("{}/v3/instruments/{inst}/candles?granularity={gran}&count={}&price=M", env.rest_base_url(), count.clamp(1, 5_000));
     if let Some(bt) = before_time.filter(|&t| t > 0) { url.push_str(&format!("&to={}", bt.saturating_sub(1))); }
     Ok(parse_oanda_candles(&get_authed_json(client, api_key, &url).await?))
@@ -100,7 +105,8 @@ pub async fn fetch_history(
 pub async fn fetch_quote(
     client: &Client, api_key: &str, env: OandaEnvironment, symbol: &str, timeframe: &str,
 ) -> Result<DataTickPayload, ApiError> {
-    let (inst, gran) = (to_oanda_instrument(symbol), map_oanda_granularity(timeframe));
+    let raw_inst = to_oanda_instrument(symbol);
+    let (inst, gran) = (validate_path_segment(&raw_inst, "OANDA")?, map_oanda_granularity(timeframe));
     let url = format!("{}/v3/instruments/{inst}/candles?granularity={gran}&count=1&price=MBA", env.rest_base_url());
     let val = get_authed_json(client, api_key, &url).await?;
     let last_raw = val.get("candles").and_then(Value::as_array).and_then(|a| a.last())
@@ -117,8 +123,10 @@ pub async fn fetch_quote(
 pub async fn open_pricing_stream(
     client: &Client, api_key: &str, env: OandaEnvironment, account_id: &str, symbol: &str,
 ) -> Result<Response, ApiError> {
-    let inst = to_oanda_instrument(symbol);
-    let url = format!("{}/v3/accounts/{account_id}/pricing/stream?instruments={inst}", env.stream_base_url());
+    let acct = validate_path_segment(account_id, "OANDA")?;
+    let raw_inst = to_oanda_instrument(symbol);
+    let inst = validate_path_segment(&raw_inst, "OANDA")?;
+    let url = format!("{}/v3/accounts/{acct}/pricing/stream?instruments={inst}", env.stream_base_url());
     let resp = client.get(&url)
         .header("Authorization", format!("Bearer {}", api_key.trim()))
         .header("Accept-Datetime-Format", "UNIX")
@@ -133,7 +141,8 @@ pub async fn search_symbols(
     client: &Client, api_key: &str, env: OandaEnvironment, query: &str, limit: u32,
 ) -> Result<BrokerSymbolsCatalog, ApiError> {
     let account_id = fetch_primary_account_id(client, api_key, env).await?;
-    let val = get_authed_json(client, api_key, &format!("{}/v3/accounts/{account_id}/instruments", env.rest_base_url())).await?;
+    let acct = validate_path_segment(&account_id, "OANDA")?;
+    let val = get_authed_json(client, api_key, &format!("{}/v3/accounts/{acct}/instruments", env.rest_base_url())).await?;
     let (q, max) = (query.trim().to_ascii_uppercase(), limit.clamp(1, 100) as usize);
     let arr = val.get("instruments").and_then(Value::as_array);
     let total = arr.map(|a| a.len() as u32).unwrap_or(0);
@@ -175,4 +184,62 @@ pub async fn test_connection(client: &Client, api_key: &str, env: OandaEnvironme
             detail: err.message, sample_price: None, rate_limit_remaining: None,
         },
     }
+}
+
+pub(crate) async fn run_oanda_stream_cycle(
+    rt: &Arc<DataApiRuntime>, gen: u64, env: OandaEnvironment, orig_sym: &str, raw: &str, tf: &str,
+    app: &AppHandle, creds: &Arc<dyn CredentialStorePort>, hub: &Arc<AgentHub>, alerts: &Arc<AlertEngine>,
+) {
+    let Some(key) = rt.cached_key(creds, DataSourceKind::Oanda).await else {
+        rt.record_api_health(Some(DataSourceKind::Oanda), false, false, "Add OANDA or Twelve Data API key in Settings -> Data Sources".into(), None, Some("FX/Gold API key not configured".into()));
+        wait_or_wake(rt, gen, Duration::from_secs(15)).await;
+        return;
+    };
+    let mut current_bar = match fetch_quote(&rt.rest_http, &key, env, raw, tf).await {
+        Ok(mut tick) => {
+            tick.symbol = orig_sym.into();
+            emit_data_tick(app, hub, alerts, &tick);
+            rt.record_api_health(Some(DataSourceKind::Oanda), true, false, format!("OANDA {:?} · {raw}", env), None, None);
+            Some(tick.bar)
+        }
+        Err(e) => {
+            let delay = error_backoff_delay(&e.code, &e.message, Duration::from_secs(5));
+            rt.record_api_health(Some(DataSourceKind::Oanda), false, false, e.message.clone(), None, Some(e.message));
+            wait_or_wake(rt, gen, delay).await;
+            return;
+        }
+    };
+    let cached = rt.oanda_account.lock().ok().and_then(|g| g.as_ref().filter(|(e, _)| *e == env).map(|(_, id)| id.clone()));
+    let acct_id = match cached {
+        Some(id) => Ok(id),
+        None => fetch_primary_account_id(&rt.rest_http, &key, env).await.inspect(|id| { if let Ok(mut g) = rt.oanda_account.lock() { *g = Some((env, id.clone())); } }),
+    };
+    if let Ok(account_id) = acct_id {
+        if let Ok(resp) = open_pricing_stream(&rt.stream_http, &key, env, &account_id, raw).await {
+            rt.record_api_health(Some(DataSourceKind::Oanda), true, true, format!("OANDA {:?} Live Stream · {raw}", env), None, None);
+            let (tf_secs, pip) = (timeframe_seconds(tf).max(60), symbol_pip_size(raw).max(1e-6));
+            let (mut stream, mut buf) = (resp.bytes_stream(), String::new());
+            while rt.generation.load(Ordering::SeqCst) == gen {
+                let next = tokio::select! { _ = rt.notify.notified() => break, item = stream.next() => item };
+                let Some(Ok(bytes)) = next else { break };
+                if buf.len().saturating_add(bytes.len()) > MAX_OANDA_STREAM_BUF_BYTES { break; }
+                buf.push_str(&String::from_utf8_lossy(&bytes));
+                while let Some(nl) = buf.find('\n') {
+                    let line = buf[..nl].trim().to_string();
+                    buf.drain(..=nl);
+                    if let Some((bid, ask, ts_ms)) = parse_oanda_stream_price(&line) {
+                        let (mid, bucket) = ((bid + ask) * 0.5, ((ts_ms / 1000) as i64 / tf_secs) * tf_secs);
+                        let bar = match current_bar {
+                            Some(mut b) if b.time == bucket => { b.close = mid; b.high = b.high.max(mid); b.low = b.low.min(mid); b.volume += 1; b }
+                            _ => Bar { time: bucket, open: mid, high: mid, low: mid, close: mid, volume: 1 },
+                        };
+                        current_bar = Some(bar.clone());
+                        let spread_pips = ((ask - bid).max(0.0) / pip * 10.0).round() / 10.0;
+                        emit_data_tick(app, hub, alerts, &DataTickPayload { symbol: orig_sym.into(), bid, ask, spread_pips, timestamp_ms: ts_ms, bar });
+                    }
+                }
+            }
+        }
+    }
+    wait_or_wake(rt, gen, Duration::from_secs(2)).await;
 }

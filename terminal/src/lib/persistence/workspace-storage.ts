@@ -1,3 +1,4 @@
+import { isTauriRuntime, tauriInvoke } from '@/lib/tauri-ipc';
 import type {
   DrawingItem,
   JournalEntry,
@@ -21,15 +22,6 @@ function bumpDrawingSeq(id: string): number {
 function enqueueDrawingOp(task: () => Promise<void>): Promise<void> {
   drawingQueue = drawingQueue.then(task, task).catch(() => {});
   return drawingQueue;
-}
-
-function isTauriRuntime(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-}
-
-async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
 }
 
 function scrubLegacySeeds(snap: WorkspacePersistedSnapshot): WorkspacePersistedSnapshot {

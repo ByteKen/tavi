@@ -1,14 +1,4 @@
-pub fn timeframe_seconds(tf: &str) -> i64 {
-    match tf.trim() {
-        "1m" | "M1" => 60, "2m" | "M2" => 120, "3m" | "M3" => 180, "5m" | "M5" => 300,
-        "15m" | "M15" => 900, "30m" | "M30" => 1_800, "1H" | "1h" | "H1" => 3_600,
-        "2H" | "2h" | "H2" => 7_200, "4H" | "4h" | "H4" => 14_400, "6H" | "6h" | "H6" => 21_600,
-        "8H" | "8h" | "H8" => 28_800, "12H" | "12h" | "H12" => 43_200,
-        "1D" | "1d" | "D" | "D1" => 86_400, "1W" | "1w" | "W" | "W1" => 604_800,
-        "1M" | "MN1" => 2_592_000,
-        _ => 900,
-    }
-}
+pub use crate::domain::time::{format_utc_datetime, parse_utc_datetime, timeframe_seconds};
 
 pub fn clean_symbol_token(raw: &str) -> String {
     raw.trim()
@@ -114,45 +104,4 @@ pub fn to_oanda_instrument(symbol: &str) -> String {
         return format!("{base}_{quote}");
     }
     flat
-}
-
-/// Howard Hinnant days-from-civil algorithm: parses UTC `YYYY-MM-DD[ HH:MM:SS]` or RFC3339 `YYYY-MM-DDTHH:MM:SSZ` to Unix seconds.
-pub fn parse_utc_datetime(raw: &str) -> Option<i64> {
-    let trimmed = raw.trim().trim_end_matches('Z');
-    let sep = if trimmed.contains('T') { 'T' } else { ' ' };
-    let (date_part, time_part) = match trimmed.split_once(sep) {
-        Some((d, t)) => (d, Some(t.split('.').next().unwrap_or(t))),
-        None => (trimmed, None),
-    };
-    let mut d_it = date_part.split('-');
-    let (y, m, d): (i64, u32, u32) = (d_it.next()?.parse().ok()?, d_it.next()?.parse().ok()?, d_it.next()?.parse().ok()?);
-    let (hh, mm, ss) = if let Some(tp) = time_part {
-        let mut t_it = tp.split(':');
-        (t_it.next()?.parse::<i64>().ok()?, t_it.next()?.parse::<i64>().ok()?, t_it.next().unwrap_or("0").parse::<i64>().ok()?)
-    } else { (0, 0, 0) };
-    let y_adj = if m <= 2 { y - 1 } else { y };
-    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
-    let yoe = (y_adj - era * 400) as u64;
-    let m_adj = if m > 2 { m - 3 } else { m + 9 } as u64;
-    let doy = (153 * m_adj + 2) / 5 + (d as u64) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + (doe as i64) - 719_468;
-    Some(days * 86_400 + hh * 3_600 + mm * 60 + ss)
-}
-
-pub fn format_utc_datetime(epoch_secs: i64) -> String {
-    let days = epoch_secs.div_euclid(86_400);
-    let rem = epoch_secs.rem_euclid(86_400);
-    let (hh, mm, ss) = (rem / 3_600, (rem % 3_600) / 60, rem % 60);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    format!("{year:04}-{m:02}-{d:02} {hh:02}:{mm:02}:{ss:02}")
 }

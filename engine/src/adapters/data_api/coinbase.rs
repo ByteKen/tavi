@@ -2,8 +2,12 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde_json::Value;
+use crate::adapters::data_api::provider_helpers::{
+    is_tls_block_error, now_epoch_ms, now_epoch_secs, parse_json_f64 as pf, read_capped_body,
+    to_rfc3339_utc as to_iso_utc, validate_path_segment, MAX_API_BODY_BYTES,
+};
 use crate::domain::data_source::{
-    format_utc_datetime, to_coinbase_product, DataSourceKind, DataSourceTestResult, DataTickPayload,
+    to_coinbase_product, DataSourceKind, DataSourceTestResult, DataTickPayload,
 };
 use crate::domain::market::{ApiError, Bar, BrokerSymbolInfo, BrokerSymbolsCatalog};
 use crate::use_cases::market_context::structure::symbol_pip_size;
@@ -42,20 +46,10 @@ pub fn parse_coinbase_candles(val: &Value) -> Vec<Bar> {
     bars
 }
 
-fn pf(v: &Value) -> f64 {
-    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())).unwrap_or(0.0)
-}
-
-fn to_iso_utc(ts: i64) -> String {
-    format!("{}Z", format_utc_datetime(ts).replace(' ', "T"))
-}
-
 async fn get_json(client: &Client, path: &str, symbol: &str) -> Result<Value, ApiError> {
     let resp = client.get(format!("{COINBASE_BASE}{path}")).send().await
         .map_err(|e| {
-            let dbg = format!("{e:?}").to_ascii_lowercase();
-            let is_tls = dbg.contains("cert") || dbg.contains("tls") || dbg.contains("issuer") || dbg.contains("handshake");
-            let msg = if is_tls {
+            let msg = if is_tls_block_error(&e) {
                 "Coinbase TLS blocked by local network/ISP (invalid certificate). Use Binance Public or a VPN.".into()
             } else {
                 format!("Coinbase network error: {e}")
@@ -63,7 +57,7 @@ async fn get_json(client: &Client, path: &str, symbol: &str) -> Result<Value, Ap
             ApiError::new("COINBASE_NET", msg)
         })?;
     let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
+    let body = read_capped_body(resp, MAX_API_BODY_BYTES).await;
     if status.as_u16() == 404 {
         return Err(ApiError::new("COINBASE_SYMBOL_UNSUPPORTED", format!("'{symbol}' is not listed on Coinbase Exchange.")));
     }
@@ -78,10 +72,11 @@ async fn get_json(client: &Client, path: &str, symbol: &str) -> Result<Value, Ap
 pub async fn fetch_history(
     client: &Client, symbol: &str, timeframe: &str, count: u32, before_time: Option<i64>,
 ) -> Result<Vec<Bar>, ApiError> {
-    let prod = to_coinbase_product(symbol);
+    let raw_prod = to_coinbase_product(symbol);
+    let prod = validate_path_segment(&raw_prod, "Coinbase")?;
     let gran = map_coinbase_granularity(timeframe);
     let goal = count.clamp(1, 1_500) as usize;
-    let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now_s = now_epoch_secs();
     let mut end_s = before_time.filter(|&t| t > 0).map(|t| t.saturating_sub(1)).unwrap_or(now_s);
     let mut collected = Vec::with_capacity(goal);
 
@@ -105,9 +100,10 @@ pub async fn fetch_history(
 }
 
 pub async fn fetch_quote(client: &Client, symbol: &str, timeframe: &str) -> Result<DataTickPayload, ApiError> {
-    let prod = to_coinbase_product(symbol);
+    let raw_prod = to_coinbase_product(symbol);
+    let prod = validate_path_segment(&raw_prod, "Coinbase")?;
     let gran = map_coinbase_granularity(timeframe);
-    let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let now_s = now_epoch_secs();
     let tick_path = format!("/products/{prod}/ticker");
     let candle_path = format!("/products/{prod}/candles?granularity={gran}&start={}&end={}", to_iso_utc(now_s - gran * 3), to_iso_utc(now_s));
     let (tick_res, candle_res) = tokio::join!(
@@ -127,8 +123,7 @@ pub async fn fetch_quote(client: &Client, symbol: &str, timeframe: &str) -> Resu
     if bid < bar.low { bar.low = bid; }
     let pip = symbol_pip_size(symbol).max(1e-6);
     let spread_pips = ((ask - bid).max(0.0) / pip * 10.0).round() / 10.0;
-    let ts_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
-    Ok(DataTickPayload { symbol: symbol.into(), bid, ask, spread_pips, timestamp_ms: ts_ms, bar })
+    Ok(DataTickPayload { symbol: symbol.into(), bid, ask, spread_pips, timestamp_ms: now_epoch_ms(), bar })
 }
 
 pub async fn search_symbols(client: &Client, query: &str, limit: u32) -> Result<BrokerSymbolsCatalog, ApiError> {

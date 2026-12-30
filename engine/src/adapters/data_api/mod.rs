@@ -6,6 +6,7 @@ pub mod mtf_source;
 pub mod oanda;
 pub mod okx;
 pub mod poller;
+pub mod provider_helpers;
 pub mod store;
 pub mod td_guard;
 pub mod twelvedata;

@@ -1,9 +1,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use crate::domain::data_source::router::{classify_symbol, SymbolAssetClass};
 use crate::domain::data_source::timeframe_seconds;
 use crate::domain::market::{Bar, BrokerSymbolsCatalog};
+use crate::domain::time::is_weekend_closed_utc;
 
 /// Hard outbound budget strictly below Twelve Data Basic 8 (8 credits/min).
 const MAX_INTERACTIVE_PER_MIN: usize = 5;
@@ -40,13 +40,8 @@ fn now_unix_secs() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d|
 
 /// Detects closed markets (FX/Gold/Equity UTC weekend window or stale last bar) to avoid idle credit burn.
 pub fn is_market_closed_for_bar(td_sym: &str, last_bar_time: i64, tf_raw: &str, now_unix: i64) -> bool {
-    if classify_symbol(td_sym) != SymbolAssetClass::Crypto && now_unix > 0 {
-        // 1970-01-01 was Thursday => 0=Thu, 1=Fri, 2=Sat, 3=Sun
-        let day = now_unix.div_euclid(86_400).rem_euclid(7);
-        let sec = now_unix.rem_euclid(86_400);
-        if (day == 1 && sec >= 22 * 3_600) || day == 2 || (day == 3 && sec < 21 * 3_600 + 1_800) {
-            return true;
-        }
+    if is_weekend_closed_utc(td_sym, now_unix) {
+        return true;
     }
     if last_bar_time <= 0 || now_unix <= last_bar_time {
         return false;

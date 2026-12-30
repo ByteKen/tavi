@@ -11,6 +11,7 @@ import {
   parseDrawingsBundleAsync,
 } from '@/lib/share/share-drawings-compact';
 import { useDrawingStore } from '@/stores/drawing-state';
+import { toast } from '@/stores/toast-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { ShareDrawingsQr } from './share-drawings-qr';
 
@@ -59,16 +60,16 @@ export function ShareChartTab() {
 
   const handleCopyImage = async () => {
     if (!snapshotUrl) return;
-    if (await copyPngDataUrlToClipboard(snapshotUrl)) flashCopied('img');
-    else setStatusMsg({ tone: 'err', text: 'Clipboard copy unavailable — use Save PNG.' });
+    if (await copyPngDataUrlToClipboard(snapshotUrl)) { flashCopied('img'); toast.copy('Copied chart snapshot'); }
+    else { toast.error('Clipboard unavailable', 'Use Save PNG instead'); setStatusMsg({ tone: 'err', text: 'Clipboard copy unavailable — use Save PNG.' }); }
   };
 
   const handleSavePng = async () => {
     if (!snapshotUrl) return;
     const stamp = new Date().toISOString().slice(0, 10);
     const res = await exportDataUrlFile(snapshotUrl, `tavi_${symbol}_${timeframe}_${stamp}.png`);
-    if (res.status === 'saved') flashCopied('png');
-    else if (res.status === 'error') setStatusMsg({ tone: 'err', text: res.error ?? 'Could not save PNG.' });
+    if (res.status === 'saved') { flashCopied('png'); toast.success('Saved chart PNG', `tavi_${symbol}_${timeframe}_${stamp}.png`); }
+    else if (res.status === 'error') { toast.error('Could not save PNG', res.error); setStatusMsg({ tone: 'err', text: res.error ?? 'Could not save PNG.' }); }
   };
 
   const handleCopySetupCode = async () => {
@@ -76,8 +77,10 @@ export function ShareChartTab() {
     try {
       await navigator.clipboard.writeText(compactCode);
       flashCopied('code');
+      toast.copy('Copied setup share code', `${count} drawing${count === 1 ? '' : 's'}`);
       setStatusMsg({ tone: 'ok', text: `Copied ${count} drawing${count === 1 ? '' : 's'} (${compactCode.length} chars).` });
     } catch {
+      toast.error('Clipboard unavailable', 'Use Save .json instead');
       setStatusMsg({ tone: 'err', text: 'Clipboard unavailable — use Save .json instead.' });
     }
   };

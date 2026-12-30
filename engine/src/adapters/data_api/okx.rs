@@ -2,6 +2,10 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use reqwest::Client;
 use serde_json::Value;
+use crate::adapters::data_api::provider_helpers::{
+    is_tls_block_error, now_epoch_ms, parse_json_f64 as pf, read_capped_body,
+    validate_path_segment, MAX_API_BODY_BYTES,
+};
 use crate::domain::data_source::{to_okx_inst_id, DataSourceKind, DataSourceTestResult, DataTickPayload};
 use crate::domain::market::{ApiError, Bar, BrokerSymbolInfo, BrokerSymbolsCatalog};
 use crate::use_cases::market_context::structure::symbol_pip_size;
@@ -43,17 +47,13 @@ pub fn parse_okx_candles(val: &Value) -> Result<Vec<Bar>, ApiError> {
     Ok(bars)
 }
 
-fn pf(v: &Value) -> f64 {
-    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok())).unwrap_or(0.0)
-}
-
 async fn get_json(client: &Client, path: &str) -> Result<Value, ApiError> {
     let mut last_err = ApiError::new("OKX_NET", "OKX request failed.");
     for base in OKX_BASES {
         match client.get(format!("{base}{path}")).send().await {
             Ok(resp) => {
                 let status = resp.status();
-                let body = resp.text().await.unwrap_or_default();
+                let body = read_capped_body(resp, MAX_API_BODY_BYTES).await;
                 if status.is_success() {
                     return serde_json::from_str::<Value>(&body)
                         .map_err(|e| ApiError::new("OKX_PARSE", format!("Invalid OKX JSON: {e}")));
@@ -63,9 +63,7 @@ async fn get_json(client: &Client, path: &str) -> Result<Value, ApiError> {
                 if !status.is_server_error() { return Err(last_err); }
             }
             Err(e) => {
-                let dbg = format!("{e:?}").to_ascii_lowercase();
-                let is_tls = dbg.contains("cert") || dbg.contains("tls") || dbg.contains("issuer") || dbg.contains("handshake");
-                let msg = if is_tls {
+                let msg = if is_tls_block_error(&e) {
                     "OKX TLS blocked by local network/ISP (invalid certificate). Use Binance Public or a VPN.".into()
                 } else {
                     format!("OKX network error: {e}")
@@ -80,7 +78,8 @@ async fn get_json(client: &Client, path: &str) -> Result<Value, ApiError> {
 pub async fn fetch_history(
     client: &Client, symbol: &str, timeframe: &str, count: u32, before_time: Option<i64>,
 ) -> Result<Vec<Bar>, ApiError> {
-    let inst = to_okx_inst_id(symbol);
+    let raw_inst = to_okx_inst_id(symbol);
+    let inst = validate_path_segment(&raw_inst, "OKX")?;
     let bar = map_okx_bar(timeframe);
     let goal = count.clamp(1, 1_500) as usize;
     let mut after_ms = before_time.filter(|&t| t > 0).map(|t| t.saturating_mul(1000));
@@ -108,7 +107,8 @@ pub async fn fetch_history(
 }
 
 pub async fn fetch_quote(client: &Client, symbol: &str, timeframe: &str) -> Result<DataTickPayload, ApiError> {
-    let inst = to_okx_inst_id(symbol);
+    let raw_inst = to_okx_inst_id(symbol);
+    let inst = validate_path_segment(&raw_inst, "OKX")?;
     let bar_tf = map_okx_bar(timeframe);
     let tick_path = format!("/api/v5/market/ticker?instId={inst}");
     let candle_path = format!("/api/v5/market/candles?instId={inst}&bar={bar_tf}&limit=1");
@@ -128,8 +128,7 @@ pub async fn fetch_quote(client: &Client, symbol: &str, timeframe: &str) -> Resu
     if bid < bar.low { bar.low = bid; }
     let pip = symbol_pip_size(symbol).max(1e-6);
     let spread_pips = ((ask - bid).max(0.0) / pip * 10.0).round() / 10.0;
-    let ts_ms = row.get("ts").and_then(Value::as_str).and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0));
+    let ts_ms = row.get("ts").and_then(Value::as_str).and_then(|s| s.parse::<u64>().ok()).unwrap_or_else(now_epoch_ms);
     Ok(DataTickPayload { symbol: symbol.into(), bid, ask, spread_pips, timestamp_ms: ts_ms, bar })
 }
 

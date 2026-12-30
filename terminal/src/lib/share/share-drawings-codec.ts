@@ -1,5 +1,8 @@
+import { copyPngDataUrlToClipboard } from '@/lib/desktop-export';
 import type { DrawingItem, DrawingKind } from '@/lib/drawings/drawing.types';
 import type { SymbolCode, Timeframe } from '@/lib/market/market.types';
+
+export { copyPngDataUrlToClipboard };
 
 export const TAVI_DRAWINGS_SCHEMA = 'tavi.drawings.v1' as const;
 const COMPACT_PREFIX = 'TAVI1:';
@@ -57,19 +60,26 @@ export function buildDrawingsBundle(
   };
 }
 
-function toBase64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
+export function bytesToBase64Url(bytes: Uint8Array): string {
   let bin = '';
   for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
 
-function fromBase64Url(b64u: string): string {
+export function base64UrlToBytes(b64u: string): Uint8Array {
   const padded = b64u.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (b64u.length % 4)) % 4);
   const bin = atob(padded);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  return new TextDecoder().decode(bytes);
+  return bytes;
+}
+
+function toBase64Url(text: string): string {
+  return bytesToBase64Url(new TextEncoder().encode(text));
+}
+
+function fromBase64Url(b64u: string): string {
+  return new TextDecoder().decode(base64UrlToBytes(b64u));
 }
 
 export function encodeCompactShareCode(bundle: TaviDrawingsBundle): string {
@@ -146,17 +156,4 @@ export function parseDrawingsBundle(rawInput: string, targetSymbol?: SymbolCode)
     note: typeof obj.note === 'string' ? obj.note : undefined,
     drawings: sanitized,
   };
-}
-
-export async function copyPngDataUrlToClipboard(dataUrl: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
-    return false;
-  }
-  try {
-    const blob = await (await fetch(dataUrl)).blob();
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-    return true;
-  } catch {
-    return false;
-  }
 }

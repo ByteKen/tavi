@@ -29,10 +29,6 @@ impl DataSourceKind {
         Self::Auto, Self::Mt5, Self::Binance, Self::Coinbase,
         Self::Okx, Self::Oanda, Self::Alpaca, Self::TwelveData,
     ];
-    pub const CONCRETE_PROVIDERS: [Self; 7] = [
-        Self::Mt5, Self::Binance, Self::Coinbase, Self::Okx,
-        Self::Oanda, Self::Alpaca, Self::TwelveData,
-    ];
     pub const DEFAULT_ENABLED: [Self; 3] = [Self::Binance, Self::Coinbase, Self::Okx];
 
     pub fn as_str(self) -> &'static str {

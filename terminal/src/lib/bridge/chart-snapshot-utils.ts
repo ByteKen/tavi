@@ -33,6 +33,20 @@ export interface RenderChartPngOptions extends CaptureChartOptions {
   bars?: readonly Bar[];
 }
 
+export interface SnapshotCanvasGeometry {
+  width: number;
+  height: number;
+  plotLeft: number;
+  plotWidth: number;
+  plotHeight: number;
+  cssToOut: number;
+}
+
+export interface CompositeCanvasOptions {
+  badgeOverride?: string;
+  afterDraw?: (ctx: CanvasRenderingContext2D, geom: SnapshotCanvasGeometry) => void;
+}
+
 type CaptureFn = (options?: CaptureChartOptions) => CapturedChartPng | null;
 
 let activeCapture: CaptureFn | null = null;
@@ -47,23 +61,14 @@ export function getCachedChartPng(symbol: SymbolCode, timeframe: Timeframe): Cap
   if (local) return { ...local, mode: 'cached' };
   const stored = useAgentStore.getState().snapshotsBySymbol[symbol.toUpperCase()];
   if (stored && stored.timeframe === timeframe && stored.dataUrl) {
-    return {
-      symbol: stored.symbol as SymbolCode,
-      timeframe: stored.timeframe as Timeframe,
-      width: stored.width,
-      height: stored.height,
-      dataUrl: stored.dataUrl,
-      mode: 'cached',
-    };
+    return { symbol: stored.symbol as SymbolCode, timeframe: stored.timeframe as Timeframe, width: stored.width, height: stored.height, dataUrl: stored.dataUrl, mode: 'cached' };
   }
   return null;
 }
 
 export function registerChartSnapshotter(fn: CaptureFn | null): () => void {
   activeCapture = fn;
-  return () => {
-    if (activeCapture === fn) activeCapture = null;
-  };
+  return () => { if (activeCapture === fn) activeCapture = null; };
 }
 
 export function captureActiveChartPng(options?: CaptureChartOptions): CapturedChartPng | null {
@@ -92,11 +97,12 @@ function readPanePriceRange(
   }
 }
 
-function compositeChartCanvas(
+export function compositeChartCanvas(
   chart: IChartApi,
   symbol: SymbolCode,
   timeframe: Timeframe,
   mode: Exclude<SnapshotMode, 'cached'>,
+  extra?: CompositeCanvasOptions,
 ): CapturedChartPng | null {
   // addTopLayer=true includes zOrder:'top' ISeriesPrimitive layers (drawings, axis tags);
   // includeCrosshair=false keeps snapshots free of transient cursor lines.
@@ -137,7 +143,23 @@ function compositeChartCanvas(
 
   ctx.drawImage(raw, 0, 0, w, h);
 
-  const badgeText = formatSnapshotBadgeLabel(symbol, timeframe, mode);
+  if (extra?.afterDraw) {
+    const pane = chart.paneSize();
+    const leftW = chart.priceScale('left').width();
+    const rightW = chart.priceScale('right').width();
+    const cssTotalW = Math.max(1, leftW + pane.width + rightW);
+    const cssToOut = w / cssTotalW;
+    extra.afterDraw(ctx, {
+      width: w,
+      height: h,
+      plotLeft: leftW * cssToOut,
+      plotWidth: pane.width * cssToOut,
+      plotHeight: pane.height * cssToOut,
+      cssToOut,
+    });
+  }
+
+  const badgeText = extra?.badgeOverride ?? formatSnapshotBadgeLabel(symbol, timeframe, mode);
   ctx.save();
   ctx.font = '600 11px "JetBrains Mono", monospace';
   const badgeW = Math.ceil(ctx.measureText(badgeText).width) + 18;

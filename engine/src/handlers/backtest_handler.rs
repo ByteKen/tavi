@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
-use crate::adapters::data_api::dispatch::resolve_route_for_app;
+use crate::adapters::data_api::dispatch::{fetch_routed_history, resolve_route_for_app};
 use crate::adapters::storage::sqlite_bar_warehouse::SqliteBarWarehouse;
 use crate::domain::backtest::{
     prop_firm_presets, BarWarehouseStats, PropFirmMatchSummary, PropFirmRule, StressTestRequest,
@@ -9,7 +9,7 @@ use crate::domain::backtest::{
 use crate::domain::data_source::DataSourceKind;
 use crate::domain::data_source::router::{crypto_failover_chain, warehouse_symbol_key};
 use crate::domain::market::{ApiError, Bar};
-use crate::handlers::data_source_handler::{fetch_active_source_history, DataSourceRuntimeState};
+use crate::handlers::data_source_handler::DataSourceRuntimeState;
 use crate::handlers::terminal_handler::AppState;
 use crate::use_cases::backtest::stress::{match_prop_firm_challenges, run_monte_carlo_stress_test};
 
@@ -136,7 +136,7 @@ pub async fn backtest_sync_mt5_history(
         s.symbol = symbol.clone();
         (DataSourceKind::TwelveData, existing_key, s)
     } else {
-        let (head, res_kind) = fetch_active_source_history(&state, &data_rt.0, &symbol, &wire_tf, 5_000, None).await?;
+        let (head, res_kind) = fetch_routed_history(&state, &data_rt.0, &symbol, &wire_tf, 5_000, None).await?;
         let key = warehouse_symbol_key(res_kind, &symbol);
         let (wh, s_init, t_init) = (Arc::clone(&warehouse.0), key.clone(), wire_tf.clone());
         let mut s = tokio::task::spawn_blocking(move || wh.upsert_bars(&s_init, &t_init, &head))
@@ -155,7 +155,7 @@ pub async fn backtest_sync_mt5_history(
         if hit_target && (target_from_time.is_none() || hit_from) { break; }
         if target_from_time.is_some() && hit_from && stats.bar_count >= 500 { break; }
         let Some(cursor) = before else { break };
-        let Ok((chunk, _)) = fetch_active_source_history(&state, &data_rt.0, &symbol, &wire_tf, 5_000, Some(cursor)).await else { break };
+        let Ok((chunk, _)) = fetch_routed_history(&state, &data_rt.0, &symbol, &wire_tf, 5_000, Some(cursor)).await else { break };
         let older_only: Vec<Bar> = chunk.into_iter().filter(|b| b.time < cursor).collect();
         if older_only.is_empty() { break; }
         let prev_count = stats.bar_count;

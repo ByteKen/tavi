@@ -11,10 +11,11 @@ use crate::adapters::mt5::bridge::Mt5BridgeServer;
 use crate::adapters::storage::sqlite_bar_warehouse::SqliteBarWarehouse;
 use crate::domain::context_v2::MIN_BARS_FOR_READY;
 use crate::domain::data_source::router::{
-    classify_symbol, crypto_failover_chain, warehouse_symbol_key, ResolvedRoute, SymbolAssetClass,
+    crypto_failover_chain, warehouse_symbol_key, ResolvedRoute,
 };
 use crate::domain::data_source::DataSourceKind;
 use crate::domain::market::Bar;
+pub use crate::domain::time::is_weekend_closed_utc;
 use crate::ports::secrets::CredentialStorePort;
 use crate::use_cases::market_context::structure_indicators::{normalize_timeframe, timeframe_seconds};
 
@@ -168,14 +169,6 @@ impl MtfApiSource {
             }
         }
     }
-}
-
-/// True only during the UTC FX/Metals/Equity weekend close window (Fri 22:00 UTC to Sun 21:30 UTC).
-pub fn is_weekend_closed_utc(raw_symbol: &str, now_unix: i64) -> bool {
-    if now_unix <= 0 || classify_symbol(raw_symbol) == SymbolAssetClass::Crypto { return false; }
-    let day = now_unix.div_euclid(86_400).rem_euclid(7); // 0=Thu, 1=Fri, 2=Sat, 3=Sun
-    let sec = now_unix.rem_euclid(86_400);
-    (day == 1 && sec >= 22 * 3_600) || day == 2 || (day == 3 && sec < 21 * 3_600 + 1_800)
 }
 
 /// Checks whether cached OHLCV bars are dense and recent enough to skip a remote API request.

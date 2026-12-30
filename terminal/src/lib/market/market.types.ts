@@ -11,7 +11,7 @@ export type OrderSide = 'LONG' | 'SHORT';
 
 export type OrderType = 'MARKET' | 'LIMIT' | 'STOP';
 
-export type SettingsModalTab = 'appearance' | 'workspace' | 'data-sources' | 'ai' | 'mcp' | 'shortcuts' | 'about';
+export type SettingsModalTab = 'appearance' | 'workspace' | 'data-sources' | 'ai' | 'mcp' | 'prop-risk' | 'shortcuts' | 'about';
 
 export type RightDockTab = 'trade' | 'watchlist' | 'objects' | 'agent';
 

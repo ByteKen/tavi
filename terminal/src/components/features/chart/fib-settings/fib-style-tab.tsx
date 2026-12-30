@@ -1,6 +1,6 @@
+import { ColorPickerSwatch } from '@/components/shared/color-picker-swatch';
 import { supportsFibExtend, supportsFibPrices } from '@/lib/drawings/fib-presets';
 import { FIB_EXTEND_OPTIONS } from '@/lib/drawings/fib.types';
-import { FibColorPopover } from './fib-color-popover';
 import { BoxCheck, FibLevelsGrid } from './fib-levels-grid';
 import type { DrawingKind, LineStrokeStyle } from '@/lib/drawings/drawing.types';
 import type { FibConfig, FibExtendMode, FibLabelAlign, FibLabelFormat, FibLevelConfig } from '@/lib/drawings/fib.types';
@@ -63,11 +63,12 @@ export function FibStyleTab({ kind, config, onChange }: FibStyleTabProps) {
           <span>Trend line</span>
         </label>
         <div className="flex items-center gap-1.5">
-          <FibColorPopover
-            color={config.trendLineColor}
+          <ColorPickerSwatch
+            value={config.trendLineColor}
+            label="Trend line color"
             disabled={!config.showTrendLine}
+            size="sm"
             onChange={(c) => patch({ trendLineColor: c })}
-            ariaLabel="Trend line color"
           />
           <button
             type="button"
