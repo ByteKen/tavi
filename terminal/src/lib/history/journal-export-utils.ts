@@ -1,6 +1,8 @@
-import { exportDataUrlFile } from '@/lib/desktop-export';
+import { copyPngDataUrlToClipboard, dataUrlToPngBlob, exportDataUrlFile } from '@/lib/desktop-export';
 import { formatTradeTimestamp } from './performance-calendar-utils';
 import type { JournalEntry, JournalOutcome } from '@/lib/drawings/drawing.types';
+
+export { copyPngDataUrlToClipboard, dataUrlToPngBlob };
 
 export const JOURNAL_TAG_PRESETS = [
   'OB Retest',
@@ -192,32 +194,8 @@ export async function renderJournalCardPng(entry: JournalEntry): Promise<string>
   return canvas.toDataURL('image/png');
 }
 
-export async function dataUrlToPngBlob(dataUrl: string): Promise<Blob> {
-  const res = await fetch(dataUrl);
-  return res.blob();
-}
-
 export async function downloadPngDataUrl(dataUrl: string, filename: string): Promise<void> {
   await exportDataUrlFile(dataUrl, filename);
-}
-
-export async function copyPngDataUrlToClipboard(dataUrl: string): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard || typeof ClipboardItem === 'undefined') {
-    return false;
-  }
-  try {
-    // Pass Promise<Blob> synchronously into ClipboardItem so WKWebView preserves transient user activation.
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': dataUrlToPngBlob(dataUrl) })]);
-    return true;
-  } catch {
-    try {
-      const blob = await dataUrlToPngBlob(dataUrl);
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      return true;
-    } catch {
-      return false;
-    }
-  }
 }
 
 export async function readImageFileAsPngDataUrl(file: File, maxWidth = 1920): Promise<string | null> {

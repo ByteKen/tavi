@@ -1,11 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, ChevronDown, RefreshCw } from 'lucide-react';
+import { CalendarDays, ChevronDown, Crosshair, Play } from 'lucide-react';
 import { SymbolIcon } from '@/components/shared/symbol-icon';
 import { getSymbolSpec } from '@/constants/symbols';
 import { formatHistoryRangeLabel, HISTORY_RANGE_OPTIONS } from '@/lib/history/history-format-utils';
 import { formatTradeTimestamp, parseTradeDate, summarizeTrades } from '@/lib/history/performance-calendar-utils';
 import { formatPrice, formatRMultiple, formatSignedMoney } from '@/lib/risk/risk-utils';
 import { cn } from '@/lib/utils';
+import { jumpToClosedTrade, replayClosedTrade } from '@/stores/trade-review-actions';
 import type { TradeHistoryRecord } from '@/lib/drawings/drawing.types';
 
 export { TradeJournalView } from './blotter-journal-view';
@@ -20,7 +21,6 @@ interface TradeHistoryTableProps {
   eaOutdated?: boolean;
   loadedDays?: number;
   syncingExternal?: boolean;
-  onSync?: () => void;
   onLoadRange?: (days: number) => void;
   onOpenCalendar?: () => void;
   onUpdateEa?: () => void;
@@ -52,20 +52,27 @@ const HistoryRow = memo(function HistoryRow({ rec }: { rec: TradeHistoryRecord }
         {rec.rMultiple !== 0 ? formatRMultiple(rec.rMultiple) : '—'}
       </td>
       <td className={cn('px-2 py-1.5 text-right font-semibold', tone)}>{formatSignedMoney(rec.realizedPnl)}</td>
-      <td className="px-3 py-1.5 font-sans text-[10.5px] text-ink-secondary">{rec.note ?? '—'}</td>
+      <td className="px-3 py-1.5 font-sans text-[10.5px] text-ink-secondary">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate">{rec.note ?? '—'}</span>
+          <span className="inline-flex shrink-0 items-center gap-0.5">
+            <button type="button" title="View on Chart" onClick={() => jumpToClosedTrade(rec)} className="flex h-5 w-5 items-center justify-center rounded-[3px] text-ink-muted hover:bg-elevated hover:text-ink cursor-pointer"><Crosshair className="h-3 w-3" /></button>
+            <button type="button" title="Replay 20 bars before entry" onClick={() => void replayClosedTrade(rec)} className="flex h-5 w-5 items-center justify-center rounded-[3px] text-ink-muted hover:bg-elevated hover:text-ink cursor-pointer"><Play className="h-3 w-3" /></button>
+          </span>
+        </div>
+      </td>
     </tr>
   );
 });
 
 export function TradeHistoryTableView({
   records, compact = true, connected = false, eaOutdated = false,
-  loadedDays = 90, syncingExternal = false, onSync, onLoadRange, onOpenCalendar, onUpdateEa,
+  loadedDays = 90, syncingExternal = false, onLoadRange, onOpenCalendar, onUpdateEa,
 }: TradeHistoryTableProps) {
   const [selectedDays, setSelectedDays] = useState<number>(compact ? 90 : 1825);
   const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
-  const [syncingLocal, setSyncingLocal] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const syncing = syncingLocal || syncingExternal;
+  const syncing = syncingExternal;
 
   const scopedRecords = useMemo(() => {
     if (!compact || selectedDays >= 1825) return records;
@@ -87,11 +94,7 @@ export function TradeHistoryTableView({
     const el = sentinelRef.current;
     if (!el || remainingCount === 0 || typeof IntersectionObserver === 'undefined') return;
     const obs = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setVisibleCount((prev) => Math.min(scopedRecords.length, prev + PAGE_SIZE));
-        }
-      },
+      (entries) => { if (entries.some((e) => e.isIntersecting)) setVisibleCount((prev) => Math.min(scopedRecords.length, prev + PAGE_SIZE)); },
       { rootMargin: '120px' },
     );
     obs.observe(el);
@@ -100,16 +103,7 @@ export function TradeHistoryTableView({
 
   const handleSelectRange = (days: number) => {
     setSelectedDays(days);
-    if (onLoadRange && days > loadedDays && connected) {
-      onLoadRange(days);
-    }
-  };
-
-  const handleSync = () => {
-    if (!onSync || syncing) return;
-    setSyncingLocal(true);
-    onSync();
-    window.setTimeout(() => setSyncingLocal(false), 450);
+    if (onLoadRange && days > loadedDays && connected) onLoadRange(days);
   };
 
   return (
@@ -175,11 +169,6 @@ export function TradeHistoryTableView({
             {eaOutdated && onUpdateEa && (
               <button type="button" onClick={onUpdateEa} className="h-[22px] rounded-[3px] border border-line bg-elevated px-2 text-[9.5px] font-medium text-ink hover:border-line-focus cursor-pointer">
                 Update EA
-              </button>
-            )}
-            {onSync && (
-              <button type="button" disabled={!connected || syncing} onClick={handleSync} className="inline-flex h-[22px] items-center gap-1 rounded-[3px] border border-line bg-elevated px-2 text-[9.5px] font-medium text-ink-secondary hover:border-line-focus hover:text-ink disabled:opacity-40 cursor-pointer">
-                <RefreshCw className={cn('h-2.5 w-2.5', syncing && 'animate-spin')} /> Sync
               </button>
             )}
             {onOpenCalendar && (

@@ -18,6 +18,12 @@ export interface JournalDraftInput {
   note: string;
   pinnedDrawings: number;
   screenshotDataUrl?: string;
+  tradeId?: string;
+  setupTag?: string;
+  mistakeTags?: string[];
+  realizedPnl?: number;
+  rMultiple?: number;
+  autoCaptured?: boolean;
 }
 
 interface JournalModalState {
@@ -85,12 +91,14 @@ export const useJournalModalStore = create<JournalModalState>((set, get) => ({
     const nowIso = new Date().toISOString();
     const current = useWorkspaceStore.getState().journal;
     const existing = editingId ? current.find((e) => e.id === editingId) : undefined;
+    const cleanTag = draft.tag.trim() || 'Setup';
+    const cleanMistakes = draft.mistakeTags?.filter(Boolean);
     const entry: JournalEntry = {
       id: existing ? existing.id : `jrn-${Date.now()}`,
       symbol: draft.symbol,
       timeframe: draft.timeframe,
       title: draft.title.trim() || undefined,
-      tag: draft.tag.trim() || 'Setup',
+      tag: cleanTag,
       grade: draft.grade,
       bias: draft.bias,
       outcome: draft.outcome,
@@ -99,6 +107,12 @@ export const useJournalModalStore = create<JournalModalState>((set, get) => ({
       screenshotDataUrl: draft.screenshotDataUrl || undefined,
       createdAtUtc: existing ? existing.createdAtUtc : nowIso,
       updatedAtUtc: existing ? nowIso : undefined,
+      tradeId: draft.tradeId ?? existing?.tradeId,
+      setupTag: (draft.setupTag ?? cleanTag).trim() || undefined,
+      mistakeTags: cleanMistakes && cleanMistakes.length > 0 ? cleanMistakes : undefined,
+      realizedPnl: draft.realizedPnl ?? existing?.realizedPnl,
+      rMultiple: draft.rMultiple ?? existing?.rMultiple,
+      autoCaptured: draft.autoCaptured ?? existing?.autoCaptured,
     };
     const next = existing
       ? current.map((e) => (e.id === existing.id ? entry : e))

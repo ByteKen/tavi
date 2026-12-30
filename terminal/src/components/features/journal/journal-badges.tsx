@@ -1,3 +1,8 @@
+import {
+  CLEAN_EXECUTION_TAG,
+  MISTAKE_TAG_PRESETS,
+  toggleExecutionTag,
+} from '@/lib/history/journal-edge-utils';
 import { cn } from '@/lib/utils';
 import type { JournalEntry, JournalOutcome } from '@/lib/drawings/drawing.types';
 
@@ -29,5 +34,68 @@ export function JournalBiasBadge({ bias, className }: { bias: JournalEntry['bias
     <span className={cn('inline-flex items-center rounded-[2px] border px-1.5 py-0.2 font-num text-[8.5px] font-medium uppercase tracking-[0.04em]', biasToneClass(bias), className)}>
       {label}
     </span>
+  );
+}
+
+export function JournalExecutionTagBadges({ tags }: { tags?: readonly string[] }) {
+  if (!tags || tags.length === 0) return null;
+  return (
+    <>
+      {tags.map((tag) => {
+        const isClean = tag === CLEAN_EXECUTION_TAG;
+        return (
+          <span
+            key={tag}
+            className={cn(
+              'inline-flex items-center rounded-[2px] border px-1.5 py-0.2 text-[9px] font-medium',
+              isClean
+                ? 'border-bull/45 bg-bull/14 text-bull-bright'
+                : 'border-[#e2c48c]/45 bg-[#e2c48c]/12 text-[#e2c48c]',
+            )}
+          >
+            {tag}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+export function JournalExecutionTagPicker({
+  value,
+  onChange,
+}: {
+  value: readonly string[];
+  onChange: (next: string[]) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[10px] font-medium uppercase tracking-[0.05em] text-ink-muted">
+        Execution &amp; Mistakes
+      </span>
+      <div className="flex flex-wrap gap-1.5">
+        {MISTAKE_TAG_PRESETS.map((tag) => {
+          const active = value.includes(tag);
+          const isClean = tag === CLEAN_EXECUTION_TAG;
+          return (
+            <button
+              key={tag}
+              type="button"
+              onClick={() => onChange(toggleExecutionTag(value, tag))}
+              className={cn(
+                'rounded-[4px] border px-2 py-0.5 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer',
+                active
+                  ? isClean
+                    ? 'border-bull/60 bg-bull/18 font-semibold text-bull-bright'
+                    : 'border-[#e2c48c]/65 bg-[#e2c48c]/14 font-semibold text-[#e2c48c]'
+                  : 'border-line bg-surface-deep text-ink-secondary hover:border-line-focus hover:text-ink',
+              )}
+            >
+              {tag}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }

@@ -23,6 +23,8 @@ pub struct TradeHistoryRecord {
     pub exit: f64,
     pub realized_pnl: f64,
     pub r_multiple: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_at_utc: Option<String>,
     pub closed_at_utc: String,
     pub note: Option<String>,
 }
@@ -47,6 +49,18 @@ pub struct JournalEntryRecord {
     pub screenshot_data_url: Option<String>,
     #[serde(default)]
     pub updated_at_utc: Option<String>,
+    #[serde(default)]
+    pub trade_id: Option<String>,
+    #[serde(default)]
+    pub setup_tag: Option<String>,
+    #[serde(default)]
+    pub mistake_tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub realized_pnl: Option<f64>,
+    #[serde(default)]
+    pub r_multiple: Option<f64>,
+    #[serde(default)]
+    pub auto_captured: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

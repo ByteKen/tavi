@@ -1,4 +1,4 @@
-import { BookOpen, Calendar, Share2, TrendingDown, TrendingUp } from 'lucide-react';
+import { BookOpen, Calendar, Crosshair, Play, Share2, Tag, TrendingDown, TrendingUp } from 'lucide-react';
 import { JournalOutcomeBadge } from '@/components/features/journal/journal-badges';
 import { SymbolIcon } from '@/components/shared/symbol-icon';
 import { getSymbolSpec } from '@/constants/symbols';
@@ -6,7 +6,9 @@ import { formatCompactSignedMoney, formatTradeTimestamp } from '@/lib/history/pe
 import { formatPrice, formatRMultiple, formatSignedMoney } from '@/lib/risk/risk-utils';
 import { cn } from '@/lib/utils';
 import { useJournalModalStore } from '@/stores/journal-modal-state';
+import { useQuickTagStore } from '@/stores/quick-tag-state';
 import { useShareStore } from '@/stores/share-state';
+import { jumpToClosedTrade, replayClosedTrade } from '@/stores/trade-review-actions';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import type { JournalEntry, TradeHistoryRecord } from '@/lib/drawings/drawing.types';
 import type { DaySummaryRef } from '@/lib/history/performance-calendar-utils';
@@ -42,6 +44,7 @@ export function HistoryDayDetailPanel({
   const dayNet = dayTrades.reduce((acc, t) => acc + t.realizedPnl, 0);
   const wins = dayTrades.filter((t) => t.realizedPnl > 0.004).length;
   const losses = dayTrades.filter((t) => t.realizedPnl < -0.004).length;
+  const taggedIds = new Set(useWorkspaceStore((s) => s.journal).map((j) => j.tradeId).filter(Boolean));
 
   return (
     <aside className="flex min-h-0 flex-col border-t border-line bg-surface-deep lg:border-t-0 lg:border-l">
@@ -125,56 +128,64 @@ export function HistoryDayDetailPanel({
               return (
                 <div
                   key={rec.id}
-                  className="rounded-[5px] border border-line bg-elevated px-2.5 py-2 font-num text-[10.5px]"
+                  className="overflow-hidden rounded-[5px] border border-line bg-elevated px-2.5 py-2 font-num text-[10.5px]"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-sans">
+                    <div className="flex min-w-0 items-center gap-1.5 font-sans">
                       <SymbolIcon symbol={rec.symbol} size="xs" />
-                      <span className="font-semibold text-ink">{rec.symbol}</span>
-                      <span
-                        className={cn(
-                          'rounded-[2px] px-1 py-0.2 text-[8.5px] font-semibold',
-                          rec.side === 'LONG' ? 'bg-bull/18 text-bull-bright' : 'bg-bear/18 text-bear-bright',
-                        )}
-                      >
+                      <span className="truncate font-semibold text-ink">{rec.symbol}</span>
+                      <span className={cn('shrink-0 rounded-[2px] px-1 py-0.2 text-[8.5px] font-semibold', rec.side === 'LONG' ? 'bg-bull/18 text-bull-bright' : 'bg-bear/18 text-bear-bright')}>
                         {rec.side}
                       </span>
-                      <span className="font-num text-[9.5px] text-ink-muted">{rec.lots.toFixed(2)}</span>
+                      <span className="shrink-0 font-num text-[9.5px] text-ink-muted">{rec.lots.toFixed(2)}</span>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className={cn(
-                          'font-semibold',
-                          win ? 'text-bull-bright' : loss ? 'text-bear-bright' : 'text-ink-secondary',
-                        )}
-                      >
-                        {formatSignedMoney(rec.realizedPnl)}
-                      </span>
+                    <span className={cn('shrink-0 font-semibold', win ? 'text-bull-bright' : loss ? 'text-bear-bright' : 'text-ink-secondary')}>
+                      {formatSignedMoney(rec.realizedPnl)}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[9.5px] text-ink-muted">
+                    <span className="truncate">{formatPrice(rec.entry, p)} → {formatPrice(rec.exit, p)}</span>
+                    <span className={cn('shrink-0', win ? 'text-bull-bright' : loss ? 'text-bear-bright' : 'text-ink-muted')}>
+                      {rec.rMultiple !== 0 ? formatRMultiple(rec.rMultiple) : '—'}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-line-muted/50 pt-1.5 font-sans text-[9.5px] text-ink-muted">
+                    <span className="truncate">
+                      {rec.note ?? 'Closed'}
+                      {formatTradeTimestamp(rec.closedAtUtc).split(' · ')[1] && (
+                        <span className="font-num"> · {formatTradeTimestamp(rec.closedAtUtc).split(' · ')[1]}</span>
+                      )}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-0.5">
                       <button
-                        type="button"
-                        aria-label={`Share ${rec.symbol} trade card`}
-                        title="Share Trade Card"
-                        onClick={() => {
-                          useWorkspaceStore.getState().setHistoryModalOpen(false);
-                          useShareStore.getState().openShare({ tab: 'trade', tradeId: rec.id });
-                        }}
+                        type="button" aria-label={`Tag ${rec.symbol} setup and mistakes`} title={taggedIds.has(rec.id) ? 'Edit Setup / Mistake Tag' : 'Quick-Tag Setup & Mistakes'}
+                        onClick={() => useQuickTagStore.getState().openForTrade(rec)}
+                        className={cn('flex h-5 w-5 items-center justify-center rounded-[3px] border border-transparent transition-colors hover:border-line hover:bg-surface cursor-pointer', taggedIds.has(rec.id) ? 'text-[#e2c48c]' : 'text-ink-muted hover:text-ink')}
+                      >
+                        <Tag className="h-2.5 w-2.5" />
+                      </button>
+                      <button
+                        type="button" aria-label={`View ${rec.symbol} trade on chart`} title="View on Chart"
+                        onClick={() => jumpToClosedTrade(rec)}
+                        className="flex h-5 w-5 items-center justify-center rounded-[3px] border border-transparent text-ink-muted transition-colors hover:border-line hover:bg-surface hover:text-ink cursor-pointer"
+                      >
+                        <Crosshair className="h-2.5 w-2.5" />
+                      </button>
+                      <button
+                        type="button" aria-label={`Replay ${rec.symbol} trade`} title="Replay 20 bars before entry"
+                        onClick={() => void replayClosedTrade(rec)}
+                        className="flex h-5 w-5 items-center justify-center rounded-[3px] border border-transparent text-ink-muted transition-colors hover:border-line hover:bg-surface hover:text-ink cursor-pointer"
+                      >
+                        <Play className="h-2.5 w-2.5" />
+                      </button>
+                      <button
+                        type="button" aria-label={`Share ${rec.symbol} trade card`} title="Share Trade Card"
+                        onClick={() => { useWorkspaceStore.getState().setHistoryModalOpen(false); useShareStore.getState().openShare({ tab: 'trade', tradeId: rec.id }); }}
                         className="flex h-5 w-5 items-center justify-center rounded-[3px] border border-transparent text-ink-muted transition-colors hover:border-line hover:bg-surface hover:text-ink cursor-pointer"
                       >
                         <Share2 className="h-2.5 w-2.5" />
                       </button>
                     </div>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between text-[9.5px] text-ink-muted">
-                    <span>
-                      {formatPrice(rec.entry, p)} → {formatPrice(rec.exit, p)}
-                    </span>
-                    <span className={win ? 'text-bull-bright' : loss ? 'text-bear-bright' : 'text-ink-muted'}>
-                      {rec.rMultiple !== 0 ? formatRMultiple(rec.rMultiple) : '—'}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between font-sans text-[9.5px] text-ink-muted">
-                    <span>{rec.note ?? 'Closed'}</span>
-                    <span className="font-num">{formatTradeTimestamp(rec.closedAtUtc).split(' · ')[1] ?? ''}</span>
                   </div>
                 </div>
               );

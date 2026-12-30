@@ -1,7 +1,7 @@
-import { CalendarDays, ListFilter, RefreshCw, Share2, X } from 'lucide-react';
+import { BarChart3, CalendarDays, ListFilter, Share2, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export type ModalTab = 'calendar' | 'trades';
+export type ModalTab = 'calendar' | 'trades' | 'analytics';
 export type KpiScope = 'month' | 'all';
 
 interface HistoryCalendarHeaderProps {
@@ -18,7 +18,6 @@ interface HistoryCalendarHeaderProps {
   onScopeChange: (scope: KpiScope) => void;
   onSymbolChange: (symbol: string) => void;
   onViewChange: (view: ModalTab) => void;
-  onSync: () => void;
   onShare: () => void;
   onClose: () => void;
 }
@@ -37,7 +36,6 @@ export function HistoryCalendarHeader({
   onScopeChange,
   onSymbolChange,
   onViewChange,
-  onSync,
   onShare,
   onClose,
 }: HistoryCalendarHeaderProps) {
@@ -117,6 +115,16 @@ export function HistoryCalendarHeader({
           >
             <ListFilter className="h-3 w-3" /> All Trades
           </button>
+          <button
+            type="button"
+            onClick={() => onViewChange('analytics')}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 font-medium transition-colors cursor-pointer',
+              view === 'analytics' ? 'bg-white text-black' : 'text-ink-secondary hover:text-ink',
+            )}
+          >
+            <BarChart3 className="h-3 w-3" /> Analytics
+          </button>
         </div>
 
         <button
@@ -127,17 +135,6 @@ export function HistoryCalendarHeader({
         >
           <Share2 className="h-3 w-3" /> Share
         </button>
-
-        {!isPaper && (
-          <button
-            type="button"
-            disabled={!connected || syncing}
-            onClick={onSync}
-            className="inline-flex h-[26px] items-center gap-1 rounded-[4px] border border-line bg-elevated px-2 text-[10px] font-medium text-ink-secondary transition-colors hover:border-line-focus hover:text-ink disabled:opacity-40 cursor-pointer"
-          >
-            <RefreshCw className={cn('h-3 w-3', syncing && 'animate-spin')} /> Sync MT5
-          </button>
-        )}
 
         <button
           type="button"

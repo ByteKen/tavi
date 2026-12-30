@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use crate::domain::time::parse_utc_datetime;
 use crate::domain::trade_analytics::{
     AnalyticsBucket, BehavioralStats, CompactJournalItem, JournalTagBucket,
     TradeAnalyticsQuery, TradeHistoryAnalyticsReport,
@@ -8,32 +9,8 @@ use crate::use_cases::market_context::structure_indicators::round_prec;
 
 const BE_EPS: f64 = 0.005;
 
-fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let yr = if m <= 2 { y - 1 } else { y };
-    let era = yr.div_euclid(400);
-    let yoe = yr.rem_euclid(400) as u64;
-    let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
-    let doy = (153 * mp + 2) / 5 + d as u64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe as i64 - 719_468
-}
-
 /// Parses ISO-8601 (`2026-12-24T14:30:00Z`) or MT5 (`2026.12.24 14:30:00`) timestamps into UTC epoch seconds.
-pub fn parse_utc_timestamp(raw: &str) -> Option<i64> {
-    let s = raw.trim();
-    if s.len() < 10 { return None; }
-    let y: i64 = s.get(0..4)?.parse().ok()?;
-    let m: u32 = s.get(5..7)?.parse().ok()?;
-    let d: u32 = s.get(8..10)?.parse().ok()?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) { return None; }
-    let (mut hh, mut mm, mut ss) = (0_i64, 0_i64, 0_i64);
-    if s.len() >= 16 {
-        hh = s.get(11..13).and_then(|v| v.parse().ok()).unwrap_or(0);
-        mm = s.get(14..16).and_then(|v| v.parse().ok()).unwrap_or(0);
-        ss = s.get(17..19).and_then(|v| v.parse().ok()).unwrap_or(0);
-    }
-    Some(days_from_civil(y, m, d) * 86_400 + hh.clamp(0, 23) * 3_600 + mm.clamp(0, 59) * 60 + ss.clamp(0, 59))
-}
+pub fn parse_utc_timestamp(raw: &str) -> Option<i64> { parse_utc_datetime(raw) }
 
 fn norm_side(raw: &str) -> &'static str {
     match raw.trim().to_ascii_uppercase().as_str() { "SHORT" | "SELL" => "SHORT", _ => "LONG" }

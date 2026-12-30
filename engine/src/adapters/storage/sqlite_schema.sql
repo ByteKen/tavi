@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS trade_history (
     exit REAL NOT NULL,
     realized_pnl REAL NOT NULL,
     r_multiple REAL NOT NULL,
+    opened_at_utc TEXT,
     closed_at_utc TEXT NOT NULL,
     note TEXT
 );
@@ -39,5 +40,11 @@ CREATE TABLE IF NOT EXISTS journal_entries (
     title TEXT,
     outcome TEXT,
     screenshot_data_url TEXT,
-    updated_at_utc TEXT
+    updated_at_utc TEXT,
+    trade_id TEXT,
+    setup_tag TEXT,
+    mistake_tags_json TEXT,
+    realized_pnl REAL,
+    r_multiple REAL,
+    auto_captured INTEGER
 );

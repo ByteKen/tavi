@@ -6,6 +6,7 @@ import {
   HISTORY_RANGE_OPTIONS,
   requiredDaysForMonth,
 } from '@/lib/history/history-format-utils';
+import { filterJournalEntriesForScope } from '@/lib/history/journal-edge-utils';
 import {
   buildEquityCurve, buildMonthCalendar, isEaVersionOutdated,
   parseTradeDate, summarizeTrades, toLocalDateKey,
@@ -20,6 +21,7 @@ import { TradeHistoryTableView } from './blotter-history-journal-view';
 import { HistoryCalendarGrid } from './history-calendar-grid';
 import { HistoryCalendarHeader } from './history-calendar-header';
 import { HistoryDayDetailPanel } from './history-day-detail-panel';
+import { HistoryEdgeAnalyticsView } from './history-edge-analytics-view';
 import { HistoryKpiStrip } from './history-kpi-strip';
 import type { KpiScope, ModalTab } from './history-calendar-header';
 
@@ -48,7 +50,6 @@ export function HistoryCalendarModal() {
   const [year, setYear] = useState(now.getFullYear());
   const [monthIndex, setMonthIndex] = useState(now.getMonth());
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(toLocalDateKey(now));
-  const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
     if (!open || isPaperLedger || !bridge.connected) return;
@@ -80,11 +81,9 @@ export function HistoryCalendarModal() {
     [year, monthIndex, filteredRecords],
   );
   const activeRecords = scope === 'month' ? calendar.monthTrades : filteredRecords;
-  const activeSummary = useMemo(
-    () => (scope === 'month' ? calendar.monthSummary : summarizeTrades(filteredRecords)),
-    [scope, calendar.monthSummary, filteredRecords],
-  );
+  const activeSummary = useMemo(() => (scope === 'month' ? calendar.monthSummary : summarizeTrades(filteredRecords)), [scope, calendar.monthSummary, filteredRecords]);
   const equityCurve = useMemo(() => buildEquityCurve(activeRecords), [activeRecords]);
+  const scopedJournal = useMemo(() => filterJournalEntriesForScope(journal, { symbolFilter, scope, year, monthIndex }), [journal, symbolFilter, scope, year, monthIndex]);
 
   const dayTrades = useMemo(() => {
     if (!selectedDateKey) return [];
@@ -101,16 +100,6 @@ export function HistoryCalendarModal() {
       return dt ? toLocalDateKey(dt) === selectedDateKey : false;
     });
   }, [journal, selectedDateKey]);
-
-  const handleSync = async () => {
-    if (!bridge.connected || syncing || historySyncing) return;
-    setSyncing(true);
-    try {
-      await requestSync(historyLoadedDays);
-    } finally {
-      window.setTimeout(() => setSyncing(false), 450);
-    }
-  };
 
   const stepMonth = (delta: number) => {
     const next = new Date(year, monthIndex + delta, 1);
@@ -150,9 +139,8 @@ export function HistoryCalendarModal() {
               accountLabel={isPaperLedger ? formatMoney(paperAccount.balance) : bridge.accountLabel} totalCount={history.length}
               loadedRangeLabel={formatHistoryRangeLabel(historyLoadedDays)}
               symbolOptions={symbolOptions} symbolFilter={symbolFilter} scope={scope} view={view}
-              syncing={syncing || historySyncing}
+              syncing={historySyncing}
               onScopeChange={setScope} onSymbolChange={setSymbolFilter} onViewChange={setView}
-              onSync={() => void handleSync()}
               onShare={() => { setOpen(false); useShareStore.getState().openShare({ tab: 'performance' }); }}
               onClose={() => setOpen(false)}
             />
@@ -186,6 +174,8 @@ export function HistoryCalendarModal() {
                   bestDay={activeSummary.bestDay} worstDay={activeSummary.worstDay} onJumpDate={jumpToDate}
                 />
               </div>
+            ) : view === 'analytics' ? (
+              <HistoryEdgeAnalyticsView trades={activeRecords} journalEntries={scopedJournal} isPaper={isPaperLedger} connected={bridge.connected} />
             ) : (
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <div className="flex items-center justify-between border-b border-line-muted px-4 py-2 text-[10px]">

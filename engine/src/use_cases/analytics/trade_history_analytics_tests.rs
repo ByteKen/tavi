@@ -6,7 +6,7 @@ fn mk_trade(id: &str, sym: &str, side: &str, pnl: f64, r: f64, closed: &str) -> 
     TradeHistoryRecord {
         id: id.into(), symbol: sym.into(), side: side.into(), lots: 0.25,
         entry: 3630.0, exit: 3640.0, realized_pnl: pnl, r_multiple: r,
-        closed_at_utc: closed.into(), note: None,
+        opened_at_utc: None, closed_at_utc: closed.into(), note: None,
     }
 }
 
@@ -16,7 +16,8 @@ fn mk_journal(id: &str, sym: &str, tag: &str, grade: &str, outcome: &str, create
         grade: grade.into(), bias: "BULLISH".into(), note: "Clean sweep reclaim.".into(),
         pinned_drawings: 2, created_at_utc: created.into(), title: Some("NY Sweep".into()),
         outcome: Some(outcome.into()), screenshot_data_url: Some("data:image/png;base64,HUGE".into()),
-        updated_at_utc: None,
+        updated_at_utc: None, trade_id: None, setup_tag: None, mistake_tags: None,
+        realized_pnl: None, r_multiple: None, auto_captured: None,
     }
 }
 
