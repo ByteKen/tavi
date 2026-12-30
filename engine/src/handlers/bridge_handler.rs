@@ -1,16 +1,16 @@
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::State;
-use crate::adapters::econ_calendar::{
-    get_fresh_cached_calendar, get_stale_cached_calendar, now_epoch_ms, store_calendar_cache,
-    week_utc_bounds, EconomicCalendarResponse,
-};
+use tauri::{State, WebviewWindow};
+use crate::adapters::econ_calendar::{fetch_calendar_week, EconomicCalendarResponse};
+use crate::adapters::mt5::bridge_token::publish_bridge_token_for_terminal;
+use crate::adapters::mt5::discovery::expand_user_path;
 use crate::adapters::mtf_cache::spawn_mtf_prewarm;
 use crate::domain::bridge_protocol::{EaOutboundMsg, BUNDLED_EA_VERSION};
 use crate::domain::market::{ApiError, Bar, BridgeTelemetry, BrokerSymbolsCatalog, RiskGuardConfig};
 use crate::domain::supervisor::{Mt5AccountProfile, SupervisorStatus};
 use crate::handlers::backtest_handler::BacktestWarehouseState;
 use crate::handlers::terminal_handler::AppState;
+use crate::ports::secrets::CredentialNamespace;
 use crate::use_cases::risk::validate_risk_guard_config;
 
 #[tauri::command]
@@ -54,26 +54,24 @@ pub async fn fetch_mt5_history(
 }
 
 #[tauri::command]
-pub fn subscribe_mt5_stream(
-    state: State<'_, AppState>,
-    symbols: Vec<String>,
-    timeframe: String,
-) -> Result<(), ApiError> {
+pub fn subscribe_mt5_stream(state: State<'_, AppState>, symbols: Vec<String>, timeframe: String) -> Result<(), ApiError> {
     state.agent_hub.set_active_stream(symbols.first().map(String::as_str), &timeframe);
-    if let Some(first_sym) = symbols.first() {
-        spawn_mtf_prewarm(std::sync::Arc::clone(&state.agent_hub), std::sync::Arc::clone(&state.bridge), first_sym.clone());
-    }
+    if let Some(first_sym) = symbols.first() { spawn_mtf_prewarm(Arc::clone(&state.agent_hub), Arc::clone(&state.bridge), first_sym.clone()); }
     state.bridge.send_raw(&EaOutboundMsg::Subscribe { symbols, timeframe })
 }
 
 #[tauri::command]
 pub async fn connect_mt5_account(
+    window: WebviewWindow,
     state: State<'_, AppState>,
     profile: Mt5AccountProfile,
     password: Option<String>,
     force_reconnect: Option<bool>,
     update_autostart: Option<bool>,
 ) -> Result<SupervisorStatus, ApiError> {
+    if window.label() != "main" {
+        return Err(ApiError::new("FORBIDDEN_WINDOW", "MT5 connections can only be managed from the main window."));
+    }
     if update_autostart.unwrap_or(true) {
         let _ = state.autostart.set_enabled(profile.auto_start_on_boot);
     }
@@ -84,7 +82,7 @@ pub async fn connect_mt5_account(
     let (effective_password, cred_warn) = tokio::task::spawn_blocking(move || match password {
         Some(pwd) if !pwd.is_empty() => {
             let warn = if !log_key.trim().is_empty() && !srv_key.trim().is_empty() {
-                match creds.save_password(&srv_key, &log_key, &pwd) {
+                match creds.save_secret(CredentialNamespace::Mt5, &srv_key, &log_key, &pwd) {
                     Ok(()) => None,
                     Err(err) if matches!(err.code.as_str(), "CRED_TOOL_MISSING" | "CRED_WRITE_FAILED") => Some(err.message),
                     Err(err) => return Err(err),
@@ -92,7 +90,7 @@ pub async fn connect_mt5_account(
             } else { None };
             Ok((Some(pwd), warn))
         }
-        _ => match creds.load_password(&srv_key, &log_key) {
+        _ => match creds.load_secret(CredentialNamespace::Mt5, &srv_key, &log_key) {
             Ok(p) => Ok((p, None)),
             Err(err) if matches!(err.code.as_str(), "CRED_TOOL_MISSING" | "CRED_READ_FAILED") => Ok((None, Some(err.message))),
             Err(err) => Err(err),
@@ -147,13 +145,20 @@ pub async fn disconnect_mt5_account(state: State<'_, AppState>, stop_terminal: b
 }
 
 #[tauri::command]
-pub async fn delete_mt5_credentials(state: State<'_, AppState>, server: String, login: String) -> Result<(), ApiError> {
+pub async fn delete_mt5_credentials(window: WebviewWindow, state: State<'_, AppState>, server: String, login: String) -> Result<(), ApiError> {
+    if window.label() != "main" {
+        return Err(ApiError::new("FORBIDDEN_WINDOW", "Credentials can only be deleted from the main window."));
+    }
     let creds = Arc::clone(&state.credentials);
-    tokio::task::spawn_blocking(move || creds.delete_password(&server, &login)).await.map_err(|e| ApiError::new("CRED_TASK_ERR", format!("{e}")))?
+    tokio::task::spawn_blocking(move || creds.delete_secret(CredentialNamespace::Mt5, &server, &login)).await.map_err(|e| ApiError::new("CRED_TASK_ERR", format!("{e}")))?
 }
 
 #[tauri::command]
-pub fn install_mt5_ea(state: State<'_, AppState>, terminal_path: String) -> Result<String, ApiError> { state.supervisor.install_bridge_ea(&terminal_path) }
+pub fn install_mt5_ea(state: State<'_, AppState>, terminal_path: String) -> Result<String, ApiError> {
+    let installed = state.supervisor.install_bridge_ea(&terminal_path)?;
+    publish_bridge_token_for_terminal(&expand_user_path(&terminal_path), state.bridge.auth_token());
+    Ok(installed)
+}
 
 #[tauri::command]
 pub async fn show_mt5_window(state: State<'_, AppState>) -> Result<bool, ApiError> {
@@ -174,10 +179,7 @@ pub fn ping_mt5_bridge(state: State<'_, AppState>) -> Result<f64, ApiError> { st
 pub fn get_risk_guards(state: State<'_, AppState>) -> RiskGuardConfig { state.risk_guards.lock().map(|g| g.clone()).unwrap_or_default() }
 
 #[tauri::command]
-pub fn update_risk_guards(
-    state: State<'_, AppState>,
-    config: RiskGuardConfig,
-) -> Result<RiskGuardConfig, ApiError> {
+pub fn update_risk_guards(state: State<'_, AppState>, config: RiskGuardConfig) -> Result<RiskGuardConfig, ApiError> {
     validate_risk_guard_config(&config)?;
     let mut g = state.risk_guards.lock().map_err(|_| ApiError::new("LOCK_ERR", "Guard lock poisoned."))?;
     *g = config.clone();
@@ -219,28 +221,5 @@ pub async fn fetch_economic_calendar(
     week: Option<String>,
     force: Option<bool>,
 ) -> Result<EconomicCalendarResponse, ApiError> {
-    let force_refresh = force.unwrap_or(false);
-    let (week_key, from_ts, to_ts) = week_utc_bounds(week.as_deref().unwrap_or("this"), (now_epoch_ms() / 1000) as i64);
-    if !force_refresh {
-        if let Some(hit) = get_fresh_cached_calendar(week_key) {
-            return Ok(hit);
-        }
-    }
-    if !state.bridge.is_connected() {
-        let msg = "Connect MetaTrader 5 to load the economic calendar.";
-        return get_stale_cached_calendar(week_key, "MT5 offline — showing cached calendar snapshot.".into())
-            .ok_or_else(|| ApiError::new("MT5_NOT_CONNECTED", msg));
-    }
-    match state.bridge.request_calendar(week_key, from_ts, to_ts, Duration::from_secs(4)).await {
-        Ok(events) => Ok(store_calendar_cache(week_key, events)),
-        Err(err) => {
-            let msg = if err.code == "CALENDAR_TIMEOUT" {
-                format!("TaviBridge EA v{BUNDLED_EA_VERSION} did not respond in time. Restart Tavi if an older EA is still attached.")
-            } else {
-                err.message.clone()
-            };
-            get_stale_cached_calendar(week_key, format!("{msg} Showing cached snapshot."))
-                .ok_or_else(|| ApiError::new(&err.code, msg))
-        }
-    }
+    fetch_calendar_week(&state.bridge, week.as_deref().unwrap_or("this"), force.unwrap_or(false), Duration::from_secs(4)).await
 }

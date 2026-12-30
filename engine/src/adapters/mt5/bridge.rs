@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, Notify};
+use crate::adapters::mt5::bridge_token::publish_bridge_token_common;
+use crate::adapters::platform::crypto_util::{ct_eq, random_hex_token};
 use crate::domain::bridge_protocol::{
     encode_frame, EaInboundMsg, EaOutboundMsg, EconomicCalendarEvent, BRIDGE_PROTOCOL_VERSION,
 };
@@ -36,8 +38,8 @@ pub struct LiveBridgeStats {
     pub recent_rtts: Vec<f64>, pub ticks_per_sec: u32,
 }
 
-#[derive(Default)]
 pub struct Mt5BridgeServer {
+    auth_token: String,
     state: Mutex<SessionState>,
     pending_orders: Mutex<HashMap<String, oneshot::Sender<OrderReply>>>,
     pending_history: Mutex<HashMap<String, oneshot::Sender<Vec<Bar>>>>,
@@ -54,7 +56,29 @@ pub struct Mt5BridgeServer {
     on_inbound: Mutex<Option<Arc<dyn Fn(&EaInboundMsg) + Send + Sync>>>,
 }
 
+impl Default for Mt5BridgeServer {
+    fn default() -> Self { Self::with_auth_token(random_hex_token(32)) }
+}
+
 impl Mt5BridgeServer {
+    pub fn with_auth_token(auth_token: String) -> Self {
+        Self {
+            auth_token, state: Mutex::default(), pending_orders: Mutex::default(),
+            pending_history: Mutex::default(), pending_symbols: Mutex::default(),
+            pending_calendar: Mutex::default(), pending_pings: Mutex::default(),
+            seq: AtomicU64::new(0), session_seq: AtomicU64::new(0),
+            ticks_window: AtomicU32::new(0), ticks_per_sec: AtomicU32::new(0),
+            sink: Mutex::default(), on_hello: Mutex::default(),
+            on_disconnect: Mutex::default(), on_inbound: Mutex::default(),
+        }
+    }
+
+    pub fn auth_token(&self) -> &str { &self.auth_token }
+    pub fn publish_auth_token(&self) { publish_bridge_token_common(&self.auth_token); }
+    pub fn verify_auth_token(&self, candidate: Option<&str>) -> bool {
+        let Some(tok) = candidate.map(str::trim).filter(|s| !s.is_empty()) else { return false };
+        !self.auth_token.is_empty() && ct_eq(tok.as_bytes(), self.auth_token.as_bytes())
+    }
     pub fn set_event_sink(&self, sink: EventSink) { if let Ok(mut g) = self.sink.lock() { *g = Some(sink); } }
     pub fn set_inbound_tap(&self, cb: Arc<dyn Fn(&EaInboundMsg) + Send + Sync>) { if let Ok(mut g) = self.on_inbound.lock() { *g = Some(cb); } }
     pub fn set_lifecycle_hooks(&self, on_hello: Arc<dyn Fn() + Send + Sync>, on_disconnect: Arc<dyn Fn() + Send + Sync>) {
@@ -75,7 +99,10 @@ impl Mt5BridgeServer {
             g.disconnect_notify.replace(Arc::clone(&cancel))
         };
         if let Some(old) = prev_cancel { old.notify_waiters(); }
-        let _ = self.send_raw(&EaOutboundMsg::Welcome { protocol: BRIDGE_PROTOCOL_VERSION.into(), server_version: env!("CARGO_PKG_VERSION").into() });
+        let _ = self.send_raw(&EaOutboundMsg::Welcome {
+            protocol: BRIDGE_PROTOCOL_VERSION.into(), server_version: env!("CARGO_PKG_VERSION").into(),
+            auth_token: Some(self.auth_token.clone()),
+        });
         (sid, cancel)
     }
 
@@ -201,47 +228,21 @@ impl Mt5BridgeServer {
                 self.ticks_window.fetch_add(1, Ordering::Relaxed);
                 self.emit("tavi://tick", serde_json::json!({ "source": "mt5", "symbol": symbol, "bid": bid, "ask": ask, "spreadPips": spread_pips, "timestampMs": ts_ms, "bar": bar }));
             }
-            EaInboundMsg::AccountState { account } => {
-                if let Ok(mut g) = self.state.lock() { g.last_account = Some(account.clone()); }
-                self.emit("tavi://account", serde_json::json!(account));
+            EaInboundMsg::AccountState { account } => { if let Ok(mut g) = self.state.lock() { g.last_account = Some(account.clone()); } self.emit("tavi://account", serde_json::json!(account)); }
+            EaInboundMsg::PositionsSnapshot { positions } => { if let Ok(mut g) = self.state.lock() { g.last_positions = positions.clone(); } self.emit("tavi://positions", serde_json::json!(positions)); }
+            EaInboundMsg::OrdersSnapshot { orders } => { if let Ok(mut g) = self.state.lock() { g.last_orders = orders.clone(); } self.emit("tavi://orders", serde_json::json!(orders)); }
+            EaInboundMsg::DealsSnapshot { deals } => { if let Ok(mut g) = self.state.lock() { g.last_deals = deals.clone(); } self.emit("tavi://deals", serde_json::json!(deals)); }
+            EaInboundMsg::SymbolsSnapshot { server, total, aliases, symbols } => { let catalog = BrokerSymbolsCatalog { server, total, aliases, symbols }; if let Ok(mut g) = self.state.lock() { g.last_symbols = catalog.clone(); } self.emit("tavi://symbols", serde_json::json!(catalog)); }
+            EaInboundMsg::SymbolsRes { req_id, total, symbols } => { if let Some(tx) = self.pending_symbols.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send((total, symbols)); } }
+            EaInboundMsg::HistoryRes { req_id, bars, .. } => { if let Some(tx) = self.pending_history.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send(bars); } }
+            EaInboundMsg::CalendarRes { req_id, events, .. } => { if let Some(tx) = self.pending_calendar.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send(events); } }
+            EaInboundMsg::OrderAck { req_id, ticket, price, lots } => { if let Some(tx) = self.pending_orders.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send(OrderReply::Ack { ticket, price, lots }); } }
+            EaInboundMsg::OrderErr { req_id, retcode, message } => { if let Some(tx) = self.pending_orders.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send(OrderReply::Err { retcode, message }); } }
+            EaInboundMsg::TradeRuleFired { ticket, symbol, rule, price, closed_lots, new_sl } => {
+                self.emit("tavi://trade-rule-fired", serde_json::json!({ "ticket": ticket, "symbol": symbol, "rule": rule, "price": price, "closedLots": closed_lots, "newSl": new_sl }));
+                self.emit("tavi://bridge-log", serde_json::json!({ "level": "FILL", "message": format!("EA rule {rule} fired on {symbol} #{ticket} @ {price:.5}") }));
             }
-            EaInboundMsg::PositionsSnapshot { positions } => {
-                if let Ok(mut g) = self.state.lock() { g.last_positions = positions.clone(); }
-                self.emit("tavi://positions", serde_json::json!(positions));
-            }
-            EaInboundMsg::OrdersSnapshot { orders } => {
-                if let Ok(mut g) = self.state.lock() { g.last_orders = orders.clone(); }
-                self.emit("tavi://orders", serde_json::json!(orders));
-            }
-            EaInboundMsg::DealsSnapshot { deals } => {
-                if let Ok(mut g) = self.state.lock() { g.last_deals = deals.clone(); }
-                self.emit("tavi://deals", serde_json::json!(deals));
-            }
-            EaInboundMsg::SymbolsSnapshot { server, total, aliases, symbols } => {
-                let catalog = BrokerSymbolsCatalog { server, total, aliases, symbols };
-                if let Ok(mut g) = self.state.lock() { g.last_symbols = catalog.clone(); }
-                self.emit("tavi://symbols", serde_json::json!(catalog));
-            }
-            EaInboundMsg::SymbolsRes { req_id, total, symbols } => {
-                if let Some(tx) = self.pending_symbols.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send((total, symbols)); }
-            }
-            EaInboundMsg::HistoryRes { req_id, bars, .. } => {
-                if let Some(tx) = self.pending_history.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send(bars); }
-            }
-            EaInboundMsg::CalendarRes { req_id, events, .. } => {
-                if let Some(tx) = self.pending_calendar.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send(events); }
-            }
-            EaInboundMsg::OrderAck { req_id, ticket, price, lots } => {
-                if let Some(tx) = self.pending_orders.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send(OrderReply::Ack { ticket, price, lots }); }
-            }
-            EaInboundMsg::OrderErr { req_id, retcode, message } => {
-                if let Some(tx) = self.pending_orders.lock().ok().and_then(|mut m| m.remove(&req_id)) { let _ = tx.send(OrderReply::Err { retcode, message }); }
-            }
-            EaInboundMsg::Pong { seq, .. } => {
-                if let Some(sent) = self.pending_pings.lock().ok().and_then(|mut m| m.remove(&seq)) {
-                    if let Ok(mut g) = self.state.lock() { g.rtt.record(sent.elapsed().as_secs_f64() * 1000.0); }
-                }
-            }
+            EaInboundMsg::Pong { seq, .. } => { if let Some(sent) = self.pending_pings.lock().ok().and_then(|mut m| m.remove(&seq)) { if let Ok(mut g) = self.state.lock() { g.rtt.record(sent.elapsed().as_secs_f64() * 1000.0); } } }
             EaInboundMsg::Heartbeat { .. } => {}
         }
     }

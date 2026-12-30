@@ -8,8 +8,8 @@
 #property strict
 #property copyright "Copyright 2026 ByteKen (Apache-2.0)"
 #property link      "https://github.com/ByteKen/tavi"
-#property version   "1.49"
-#property description "Streams raw MT5 symbols, ticks, pending orders, closed deals, and executes orders for Tavi over Named Pipe or Local TCP."
+#property version   "1.51"
+#property description "Streams raw MT5 symbols, ticks, pending orders, closed deals, executes orders, and evaluates trader-armed position rules for Tavi."
 
 enum ENUM_TAVI_TRANSPORT {
    TRANSPORT_AUTO       = 0, // Auto (Named Pipe first, fallback to Local TCP 127.0.0.1:7410)
@@ -72,6 +72,9 @@ long                 g_wsaSocket       = TAVI_BAD_HANDLE;
 bool                 g_wsaStarted      = false;
 ENUM_TAVI_CONN_MODE g_connMode        = CONN_NONE;
 bool                 g_connected       = false;
+bool                 g_authed          = false;
+string               g_authToken       = "";
+ulong                g_connectMs       = 0;
 string          g_rxBuffer        = "";
 ENUM_TIMEFRAMES g_tf              = PERIOD_M15;
 ulong           g_lastReconnectMs = 0;
@@ -81,9 +84,27 @@ ulong           g_lastTickPushMs  = 0;
 ulong           g_lastDiagLogMs   = 0;
 ulong           g_lastDealsPushMs = 0;
 bool            g_dealsDirty      = false;
-#define TAVI_MAX_SYMBOLS    32
-#define TAVI_MAX_RX_BUFFER  1048576
-#define TAVI_MAX_READ_CHUNK 65536
+#define TAVI_MAX_SYMBOLS     32
+#define TAVI_MAX_TRADE_RULES 64
+#define TAVI_MAX_RX_BUFFER   1048576
+#define TAVI_MAX_READ_CHUNK  65536
+
+struct TaviTradeRule {
+   ulong  ticket;
+   double autoBeTrigger;
+   double autoBeOffsetPts;
+   bool   autoBeFired;
+   double tp1Price;
+   double tp1ClosePct;
+   bool   tp1MoveBe;
+   bool   tp1Fired;
+   double tp2Price;
+   double tp2ClosePct;
+   bool   tp2Fired;
+};
+
+TaviTradeRule   g_tradeRules[];
+int             g_tradeRuleCount  = 0;
 
 string          g_canonSymbols[];
 string          g_brokerSymbols[];
@@ -91,11 +112,21 @@ long            g_lastTickMsc[];
 int             g_symbolCount     = 0;
 
 string JsonEscape(const string s) {
-   string out = s;
-   StringReplace(out, "\\", "\\\\");
-   StringReplace(out, "\"", "\\\"");
-   StringReplace(out, "\r", "");
-   StringReplace(out, "\n", " ");
+   int n = StringLen(s);
+   string out = "";
+   StringReserve(out, n + 16);
+   for(int i = 0; i < n; i++) {
+      ushort ch = StringGetCharacter(s, i);
+      if(ch == '\\')      StringAdd(out, "\\\\");
+      else if(ch == '"')  StringAdd(out, "\\\"");
+      else if(ch == 0x08) StringAdd(out, "\\b");
+      else if(ch == 0x0C) StringAdd(out, "\\f");
+      else if(ch == '\n') StringAdd(out, "\\n");
+      else if(ch == '\r') StringAdd(out, "\\r");
+      else if(ch == '\t') StringAdd(out, "\\t");
+      else if(ch < 0x20)  StringAdd(out, StringFormat("\\u%04x", (int)ch));
+      else                StringAdd(out, ShortToString(ch));
+   }
    return out;
 }
 
@@ -103,10 +134,26 @@ string ExtractJsonString(const string json, const string key) {
    string needle = "\"" + key + "\":\"";
    int p = StringFind(json, needle);
    if(p < 0) return "";
-   int start = p + StringLen(needle);
-   int end = StringFind(json, "\"", start);
-   if(end < 0) return "";
-   return StringSubstr(json, start, end - start);
+   int i = p + StringLen(needle);
+   int len = StringLen(json);
+   string out = "";
+   while(i < len) {
+      ushort ch = StringGetCharacter(json, i);
+      if(ch == '"') return out;
+      if(ch == '\\' && i + 1 < len) {
+         ushort next = StringGetCharacter(json, i + 1);
+         if(next == '"' || next == '\\' || next == '/') StringAdd(out, ShortToString(next));
+         else if(next == 'n') StringAdd(out, "\n");
+         else if(next == 'r') StringAdd(out, "\r");
+         else if(next == 't') StringAdd(out, "\t");
+         else StringAdd(out, ShortToString(next));
+         i += 2;
+         continue;
+      }
+      StringAdd(out, ShortToString(ch));
+      i++;
+   }
+   return "";
 }
 
 double ExtractJsonNumber(const string json, const string key, const double fallback = 0.0) {
@@ -128,6 +175,18 @@ double ExtractJsonNumber(const string json, const string key, const double fallb
    return val;
 }
 
+bool ExtractJsonBool(const string json, const string key, const bool fallback = false) {
+   string needle = "\"" + key + "\":";
+   int p = StringFind(json, needle);
+   if(p < 0) return fallback;
+   int start = p + StringLen(needle);
+   int len = StringLen(json);
+   while(start < len && StringGetCharacter(json, start) == ' ') start++;
+   if(StringSubstr(json, start, 4) == "true" || StringSubstr(json, start, 1) == "1") return true;
+   if(StringSubstr(json, start, 5) == "false" || StringSubstr(json, start, 1) == "0") return false;
+   return fallback;
+}
+
 int VolumeDecimals(const string sym) {
    double step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
    if(!MathIsValidNumber(step) || step <= 0.0) return 2;
@@ -147,8 +206,9 @@ double NormalizeVolume(const string sym, const double rawLots) {
    double vstep = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
    if(!MathIsValidNumber(vmin) || vmin <= 0.0) vmin = 0.01;
    if(!MathIsValidNumber(vstep) || vstep <= 0.0) vstep = 0.01;
+   if(rawLots < vmin - 1e-12) return 0.0;
    double vol = MathRound(rawLots / vstep) * vstep;
-   if(vol < vmin) vol = vmin;
+   if(vol < vmin - 1e-12) return 0.0;
    if(MathIsValidNumber(vmax) && vmax > 0.0 && vol > vmax) vol = vmax;
    return NormalizeDouble(vol, VolumeDecimals(sym));
 }
@@ -430,8 +490,23 @@ void DisconnectBridge(const string reason) {
    if(g_socket != TAVI_BAD_HANDLE) { SocketClose(g_socket); g_socket = TAVI_BAD_HANDLE; }
    if(g_wsaSocket != TAVI_BAD_HANDLE) { ws2_32::closesocket(g_wsaSocket); g_wsaSocket = TAVI_BAD_HANDLE; }
    g_connected = false;
+   g_authed = false;
+   g_connectMs = 0;
    g_connMode = CONN_NONE;
    g_rxBuffer = "";
+}
+
+string LoadBridgeAuthToken() {
+   int h = FileOpen("tavi_bridge.token", FILE_READ | FILE_TXT | FILE_COMMON | FILE_ANSI);
+   if(h == INVALID_HANDLE) {
+      h = FileOpen("tavi_bridge.token", FILE_READ | FILE_TXT | FILE_ANSI);
+   }
+   if(h == INVALID_HANDLE) return "";
+   string tok = FileReadString(h);
+   FileClose(h);
+   StringTrimLeft(tok);
+   StringTrimRight(tok);
+   return tok;
 }
 
 bool SendLine(const string json) {
@@ -510,15 +585,17 @@ void SendPositionsSnapshot() {
       int digits = (int)SymbolInfoInteger(bsym, SYMBOL_DIGITS);
       int vdec = VolumeDecimals(bsym);
       string side = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) ? "LONG" : "SHORT";
+      string openedIso = FormatUtcIso((datetime)PositionGetInteger(POSITION_TIME));
       if(StringLen(rows) > 0) rows += ",";
       rows += StringFormat(
-         "{\"id\":\"%I64u\",\"symbol\":\"%s\",\"side\":\"%s\",\"lots\":%.*f,\"entry\":%.*f,\"stopLoss\":%.*f,\"takeProfit\":%.*f,\"profit\":%.2f}",
+         "{\"id\":\"%I64u\",\"symbol\":\"%s\",\"side\":\"%s\",\"lots\":%.*f,\"entry\":%.*f,\"stopLoss\":%.*f,\"takeProfit\":%.*f,\"profit\":%.2f,\"openedAtUtc\":\"%s\"}",
          ticket, JsonEscape(sym), side,
          vdec, PositionGetDouble(POSITION_VOLUME),
          digits, PositionGetDouble(POSITION_PRICE_OPEN),
          digits, PositionGetDouble(POSITION_SL),
          digits, PositionGetDouble(POSITION_TP),
-         PositionGetDouble(POSITION_PROFIT)
+         PositionGetDouble(POSITION_PROFIT),
+         JsonEscape(openedIso)
       );
    }
    SendLine("{\"type\":\"positions_snapshot\",\"positions\":[" + rows + "]}");
@@ -600,14 +677,17 @@ void SendDealsSnapshot(const int daysBack = 90) {
    int total = HistoryDealsTotal();
    const int HT_SIZE = 2048;
    const int HT_MASK = HT_SIZE - 1;
-   ulong  htKey[];
-   double htEntry[];
-   bool   htHasEntry[];
+   ulong    htKey[];
+   double   htEntry[];
+   datetime htOpenTime[];
+   bool     htHasEntry[];
    ArrayResize(htKey, HT_SIZE);
    ArrayResize(htEntry, HT_SIZE);
+   ArrayResize(htOpenTime, HT_SIZE);
    ArrayResize(htHasEntry, HT_SIZE);
    ArrayInitialize(htKey, 0);
    ArrayInitialize(htEntry, 0.0);
+   ArrayInitialize(htOpenTime, 0);
    ArrayInitialize(htHasEntry, false);
 
    // Pass 1: collect up to maxEmit newest exit deals & index their position IDs in O(1)
@@ -657,6 +737,7 @@ void SendDealsSnapshot(const int daysBack = 90) {
          if(htKey[idx] == pid) {
             if(!htHasEntry[idx]) {
                htEntry[idx] = HistoryDealGetDouble(d, DEAL_PRICE);
+               htOpenTime[idx] = (datetime)HistoryDealGetInteger(d, DEAL_TIME);
                htHasEntry[idx] = true;
                foundEntries++;
             }
@@ -667,7 +748,7 @@ void SendDealsSnapshot(const int daysBack = 90) {
 
    // Pass 3: serialize collected exit deals with O(1) entry lookup and dynamic volume precision
    string rows = "";
-   StringReserve(rows, emitted * 220 + 64);
+   StringReserve(rows, emitted * 260 + 64);
    for(int i = 0; i < emitted; i++) {
       ulong d = exitTickets[i];
       long dtype = HistoryDealGetInteger(d, DEAL_TYPE);
@@ -680,6 +761,7 @@ void SendDealsSnapshot(const int daysBack = 90) {
       string side = (dtype == DEAL_TYPE_SELL) ? "LONG" : "SHORT";
       double exitPrice = HistoryDealGetDouble(d, DEAL_PRICE);
       double entryPrice = exitPrice;
+      datetime openTime = 0;
       ulong pid = (ulong)HistoryDealGetInteger(d, DEAL_POSITION_ID);
       if(pid != 0) {
          int slot = (int)((pid * 2654435761) & (ulong)HT_MASK);
@@ -687,7 +769,10 @@ void SendDealsSnapshot(const int daysBack = 90) {
             int idx = (slot + step) & HT_MASK;
             if(htKey[idx] == 0) break;
             if(htKey[idx] == pid) {
-               if(htHasEntry[idx]) entryPrice = htEntry[idx];
+               if(htHasEntry[idx]) {
+                  entryPrice = htEntry[idx];
+                  openTime = htOpenTime[idx];
+               }
                break;
             }
          }
@@ -704,15 +789,17 @@ void SendDealsSnapshot(const int daysBack = 90) {
          rMult = move / MathAbs(entryPrice - sl);
       }
       string note = DealReasonLabel(HistoryDealGetInteger(d, DEAL_REASON));
+      string openedField = (openTime > 0) ? (",\"openedAtUtc\":\"" + JsonEscape(FormatUtcIso(openTime)) + "\"") : "";
       string closedIso = FormatUtcIso((datetime)HistoryDealGetInteger(d, DEAL_TIME));
 
       if(i > 0) StringAdd(rows, ",");
       StringAdd(rows, StringFormat(
-         "{\"id\":\"mt5-deal-%I64u\",\"symbol\":\"%s\",\"side\":\"%s\",\"lots\":%.*f,\"entry\":%.*f,\"exit\":%.*f,\"realizedPnl\":%.2f,\"rMultiple\":%.2f,\"closedAtUtc\":\"%s\",\"note\":\"%s\"}",
+         "{\"id\":\"mt5-deal-%I64u\",\"symbol\":\"%s\",\"side\":\"%s\",\"lots\":%.*f,\"entry\":%.*f,\"exit\":%.*f,\"realizedPnl\":%.2f,\"rMultiple\":%.2f%s,\"closedAtUtc\":\"%s\",\"note\":\"%s\"}",
          d, JsonEscape(sym), side, vdec, vol,
          digits, entryPrice,
          digits, exitPrice,
          netPnl, rMult,
+         openedField,
          JsonEscape(closedIso),
          JsonEscape(note)
       ));
@@ -722,24 +809,29 @@ void SendDealsSnapshot(const int daysBack = 90) {
 
 void PushSymbolTick(const string canon, const string brokerSym, long &lastMsc, const bool force);
 
+void SendInitialSnapshots() {
+   SendSymbolsSnapshot();
+   SendAccountState();
+   SendPositionsSnapshot();
+   SendPendingOrdersSnapshot();
+   SendDealsSnapshot(90);
+   for(int i = 0; i < g_symbolCount; i++) {
+      PushSymbolTick(g_canonSymbols[i], g_brokerSymbols[i], g_lastTickMsc[i], true);
+   }
+}
+
 void SendHelloAndSnapshot() {
    RefreshBrokerSymbolMap();
+   g_authed = false;
+   g_connectMs = GetTickCount64();
    string tname = (g_connMode == CONN_PIPE) ? "NAMED_PIPE" : "LOCAL_TCP";
    string hello = StringFormat(
-      "{\"type\":\"hello\",\"protocol\":\"tavi.bridge.v1\",\"ea_version\":\"1.49\",\"transport\":\"%s\",\"login\":\"%I64d\",\"server\":\"%s\"}",
-      tname, AccountInfoInteger(ACCOUNT_LOGIN), JsonEscape(AccountInfoString(ACCOUNT_SERVER))
+      "{\"type\":\"hello\",\"protocol\":\"tavi.bridge.v1\",\"ea_version\":\"1.51\",\"transport\":\"%s\",\"login\":\"%I64d\",\"server\":\"%s\",\"auth_token\":\"%s\"}",
+      tname, AccountInfoInteger(ACCOUNT_LOGIN), JsonEscape(AccountInfoString(ACCOUNT_SERVER)), JsonEscape(g_authToken)
    );
    if(SendLine(hello)) {
-      Print("[TaviBridge] Connected via ", tname, " · account #", AccountInfoInteger(ACCOUNT_LOGIN),
-            " (", AccountInfoString(ACCOUNT_SERVER), ") · symbols=", g_symbolCount);
-      SendSymbolsSnapshot();
-      SendAccountState();
-      SendPositionsSnapshot();
-      SendPendingOrdersSnapshot();
-      SendDealsSnapshot(90);
-      for(int i = 0; i < g_symbolCount; i++) {
-         PushSymbolTick(g_canonSymbols[i], g_brokerSymbols[i], g_lastTickMsc[i], true);
-      }
+      Print("[TaviBridge] Sent authenticated hello via ", tname, " · account #", AccountInfoInteger(ACCOUNT_LOGIN),
+            " (", AccountInfoString(ACCOUNT_SERVER), ") · awaiting welcome…");
    }
 }
 
@@ -805,6 +897,14 @@ bool TryConnect() {
    g_lastReconnectMs = now;
 
    bool logDiag = (now - g_lastDiagLogMs >= 8000);
+   g_authToken = LoadBridgeAuthToken();
+   if(StringLen(g_authToken) < 16) {
+      if(logDiag) {
+         Print("[TaviBridge] Waiting for Tavi bridge auth token (tavi_bridge.token) before connecting.");
+         g_lastDiagLogMs = now;
+      }
+      return false;
+   }
    uint pipeErr = 0;
    bool dllAllowed = (TerminalInfoInteger(TERMINAL_DLLS_ALLOWED) != 0);
 
@@ -994,6 +1094,42 @@ void HandleOrderCancel(const string line) {
    }
 }
 
+void HandleOrderModify(const string line) {
+   string reqId = ExtractJsonString(line, "req_id");
+   ulong ticket = (ulong)StringToInteger(ExtractJsonString(line, "ticket"));
+   if(ticket == 0 || !OrderSelect(ticket)) {
+      ReplyOrderErr(reqId, TRADE_RETCODE_INVALID_ORDER, "Pending order ticket not found");
+      return;
+   }
+   string sym = OrderGetString(ORDER_SYMBOL);
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   if(digits < 0) digits = 2;
+   double curPrice = OrderGetDouble(ORDER_PRICE_OPEN);
+   double reqPrice = ExtractJsonNumber(line, "price", curPrice);
+   if(!MathIsValidNumber(reqPrice) || reqPrice <= 0.0) reqPrice = curPrice;
+   double sl = ExtractJsonNumber(line, "sl", 0.0);
+   double tp = ExtractJsonNumber(line, "tp", 0.0);
+
+   MqlTradeRequest req; MqlTradeResult res;
+   ZeroMemory(req); ZeroMemory(res);
+   req.action     = TRADE_ACTION_MODIFY;
+   req.order      = ticket;
+   req.symbol     = sym;
+   req.price      = NormalizePriceTick(sym, reqPrice);
+   req.sl         = (sl > 0.0) ? NormalizePriceTick(sym, sl) : 0.0;
+   req.tp         = (tp > 0.0) ? NormalizePriceTick(sym, tp) : 0.0;
+   req.stoplimit  = OrderGetDouble(ORDER_PRICE_STOPLIMIT);
+   req.type_time  = (ENUM_ORDER_TYPE_TIME)OrderGetInteger(ORDER_TYPE_TIME);
+   req.expiration = (datetime)OrderGetInteger(ORDER_TIME_EXPIRATION);
+
+   if(OrderSend(req, res) && IsTradeRetcodeOk(res.retcode)) {
+      SendLine(StringFormat("{\"type\":\"order_ack\",\"req_id\":\"%s\",\"ticket\":\"%I64u\",\"price\":%.*f,\"lots\":0}", JsonEscape(reqId), ticket, digits, req.price));
+      SendPendingOrdersSnapshot();
+   } else {
+      ReplyOrderErr(reqId, res.retcode, res.comment != "" ? res.comment : "Modify pending order failed");
+   }
+}
+
 void HandlePositionModify(const string line) {
    string reqId = ExtractJsonString(line, "req_id");
    ulong ticket = (ulong)StringToInteger(ExtractJsonString(line, "ticket"));
@@ -1052,6 +1188,200 @@ void HandlePositionClose(const string line) {
       g_dealsDirty = true;
    } else {
       ReplyOrderErr(reqId, res.retcode, res.comment != "" ? res.comment : "Close position failed");
+   }
+}
+
+int FindTradeRuleIndex(const ulong ticket) {
+   for(int i = 0; i < g_tradeRuleCount; i++) {
+      if(g_tradeRules[i].ticket == ticket) return i;
+   }
+   return -1;
+}
+
+void RemoveTradeRuleAt(const int idx) {
+   if(idx < 0 || idx >= g_tradeRuleCount) return;
+   for(int i = idx; i < g_tradeRuleCount - 1; i++) g_tradeRules[i] = g_tradeRules[i + 1];
+   g_tradeRuleCount--;
+   ArrayResize(g_tradeRules, g_tradeRuleCount);
+}
+
+void EmitTradeRuleFired(const ulong ticket, const string sym, const string rule, const double price, const double closedLots, const double newSl) {
+   int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+   if(digits < 0) digits = 2;
+   int vdec = VolumeDecimals(sym);
+   SendLine(StringFormat(
+      "{\"type\":\"trade_rule_fired\",\"ticket\":\"%I64u\",\"symbol\":\"%s\",\"rule\":\"%s\",\"price\":%.*f,\"closed_lots\":%.*f,\"new_sl\":%.*f}",
+      ticket, JsonEscape(sym), JsonEscape(rule), digits, price, vdec, closedLots, digits, newSl
+   ));
+}
+
+double ExecuteRuleMoveToBe(const ulong ticket, const string sym, const bool isBuy, const double entry, const double curSl, const double curTp, const double offsetPts) {
+   double point = SymbolInfoDouble(sym, SYMBOL_POINT);
+   if(!MathIsValidNumber(point) || point <= 0.0) point = 0.01;
+   double targetSl = NormalizePriceTick(sym, isBuy ? (entry + offsetPts * point) : (entry - offsetPts * point));
+   if(targetSl <= 0.0) return 0.0;
+   double bid = SymbolInfoDouble(sym, SYMBOL_BID);
+   double ask = SymbolInfoDouble(sym, SYMBOL_ASK);
+   if(isBuy) {
+      if(curSl > 0.0 && curSl >= targetSl - point * 0.5) return curSl;
+      if(bid <= 0.0 || targetSl >= bid) return 0.0;
+   } else {
+      if(curSl > 0.0 && curSl <= targetSl + point * 0.5) return curSl;
+      if(ask <= 0.0 || targetSl <= ask) return 0.0;
+   }
+   MqlTradeRequest req; MqlTradeResult res;
+   ZeroMemory(req); ZeroMemory(res);
+   req.action = TRADE_ACTION_SLTP; req.position = ticket; req.symbol = sym;
+   req.sl = targetSl; req.tp = curTp;
+   if(OrderSend(req, res) && IsTradeRetcodeOk(res.retcode)) {
+      SendPositionsSnapshot();
+      return targetSl;
+   }
+   return 0.0;
+}
+
+double ExecuteRulePartialClose(const ulong ticket, const string sym, const bool isBuy, const double openVol, const double closePct, double &fillOut) {
+   fillOut = 0.0;
+   double vmin = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
+   if(!MathIsValidNumber(vmin) || vmin <= 0.0) vmin = 0.01;
+   int vdec = VolumeDecimals(sym);
+   double rawVol = openVol * (closePct / 100.0);
+   double closeVol = NormalizeVolume(sym, rawVol);
+   if(closeVol <= 0.0) return 0.0;
+   if(closePct < 100.0 && openVol >= vmin * 2.0 && (openVol - closeVol) < vmin - 1e-9) {
+      closeVol = NormalizeDouble(openVol - vmin, vdec);
+   }
+   if(closeVol > openVol) closeVol = openVol;
+   if(closeVol < vmin) return 0.0;
+
+   double quote = isBuy ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
+   if(!MathIsValidNumber(quote) || quote <= 0.0) return 0.0;
+
+   MqlTradeRequest req; MqlTradeResult res;
+   ZeroMemory(req); ZeroMemory(res);
+   req.action = TRADE_ACTION_DEAL; req.position = ticket; req.symbol = sym; req.volume = closeVol;
+   req.type = isBuy ? ORDER_TYPE_SELL : ORDER_TYPE_BUY; req.price = quote;
+   req.deviation = InpDeviationPt; req.magic = InpMagicNumber; req.type_filling = ResolveFillingMode(sym);
+   if(OrderSend(req, res) && IsTradeRetcodeOk(res.retcode)) {
+      fillOut = (res.price > 0.0) ? res.price : quote;
+      SendAccountState();
+      SendPositionsSnapshot();
+      g_dealsDirty = true;
+      return closeVol;
+   }
+   return 0.0;
+}
+
+void HandleSetTradeRules(const string line) {
+   string reqId = ExtractJsonString(line, "req_id");
+   ulong ticket = (ulong)StringToInteger(ExtractJsonString(line, "ticket"));
+   if(ticket == 0 || !PositionSelectByTicket(ticket)) {
+      ReplyOrderErr(reqId, TRADE_RETCODE_POSITION_CLOSED, "Position ticket not found for trade rules");
+      return;
+   }
+   double beTrig   = ExtractJsonNumber(line, "auto_be_trigger", 0.0);
+   double beOff    = ExtractJsonNumber(line, "auto_be_offset_pts", 0.0);
+   double tp1Price = ExtractJsonNumber(line, "tp1_price", 0.0);
+   double tp1Pct   = ExtractJsonNumber(line, "tp1_close_pct", 0.0);
+   bool   tp1Be    = ExtractJsonBool(line, "tp1_move_be", false);
+   double tp2Price = ExtractJsonNumber(line, "tp2_price", 0.0);
+   double tp2Pct   = ExtractJsonNumber(line, "tp2_close_pct", 0.0);
+
+   int idx = FindTradeRuleIndex(ticket);
+   if(idx < 0) {
+      if(g_tradeRuleCount >= TAVI_MAX_TRADE_RULES) {
+         ReplyOrderErr(reqId, TRADE_RETCODE_LIMIT_ORDERS, "Maximum armed trade rules limit reached");
+         return;
+      }
+      idx = g_tradeRuleCount++;
+      ArrayResize(g_tradeRules, g_tradeRuleCount);
+   }
+   g_tradeRules[idx].ticket          = ticket;
+   g_tradeRules[idx].autoBeTrigger   = (beTrig > 0.0) ? beTrig : 0.0;
+   g_tradeRules[idx].autoBeOffsetPts = beOff;
+   g_tradeRules[idx].autoBeFired     = (beTrig <= 0.0);
+   g_tradeRules[idx].tp1Price        = (tp1Price > 0.0 && tp1Pct > 0.0) ? tp1Price : 0.0;
+   g_tradeRules[idx].tp1ClosePct     = (tp1Price > 0.0 && tp1Pct > 0.0) ? MathMin(95.0, MathMax(1.0, tp1Pct)) : 0.0;
+   g_tradeRules[idx].tp1MoveBe       = tp1Be;
+   g_tradeRules[idx].tp1Fired        = (g_tradeRules[idx].tp1Price <= 0.0);
+   g_tradeRules[idx].tp2Price        = (tp2Price > 0.0 && tp2Pct > 0.0) ? tp2Price : 0.0;
+   g_tradeRules[idx].tp2ClosePct     = (tp2Price > 0.0 && tp2Pct > 0.0) ? MathMin(95.0, MathMax(1.0, tp2Pct)) : 0.0;
+   g_tradeRules[idx].tp2Fired        = (g_tradeRules[idx].tp2Price <= 0.0);
+
+   SendLine(StringFormat("{\"type\":\"order_ack\",\"req_id\":\"%s\",\"ticket\":\"%I64u\",\"price\":0,\"lots\":0}", JsonEscape(reqId), ticket));
+}
+
+void HandleClearTradeRules(const string line) {
+   string reqId = ExtractJsonString(line, "req_id");
+   ulong ticket = (ulong)StringToInteger(ExtractJsonString(line, "ticket"));
+   int idx = FindTradeRuleIndex(ticket);
+   if(idx >= 0) RemoveTradeRuleAt(idx);
+   SendLine(StringFormat("{\"type\":\"order_ack\",\"req_id\":\"%s\",\"ticket\":\"%I64u\",\"price\":0,\"lots\":0}", JsonEscape(reqId), ticket));
+}
+
+void EvaluateTradeRules() {
+   if(g_tradeRuleCount <= 0) return;
+   for(int i = g_tradeRuleCount - 1; i >= 0; i--) {
+      ulong ticket = g_tradeRules[i].ticket;
+      if(!PositionSelectByTicket(ticket)) {
+         RemoveTradeRuleAt(i);
+         continue;
+      }
+      string sym   = PositionGetString(POSITION_SYMBOL);
+      bool   isBuy = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+      double entry = PositionGetDouble(POSITION_PRICE_OPEN);
+      double curSl = PositionGetDouble(POSITION_SL);
+      double curTp = PositionGetDouble(POSITION_TP);
+      double vol   = PositionGetDouble(POSITION_VOLUME);
+      double mark  = isBuy ? SymbolInfoDouble(sym, SYMBOL_BID) : SymbolInfoDouble(sym, SYMBOL_ASK);
+      if(!MathIsValidNumber(mark) || mark <= 0.0) continue;
+
+      if(!g_tradeRules[i].autoBeFired && g_tradeRules[i].autoBeTrigger > 0.0) {
+         bool hitBe = isBuy ? (mark >= g_tradeRules[i].autoBeTrigger) : (mark <= g_tradeRules[i].autoBeTrigger);
+         if(hitBe) {
+            g_tradeRules[i].autoBeFired = true;
+            double appliedSl = ExecuteRuleMoveToBe(ticket, sym, isBuy, entry, curSl, curTp, g_tradeRules[i].autoBeOffsetPts);
+            if(appliedSl > 0.0) {
+               curSl = appliedSl;
+               EmitTradeRuleFired(ticket, sym, "auto_be", mark, 0.0, appliedSl);
+            }
+         }
+      }
+
+      if(!g_tradeRules[i].tp1Fired && g_tradeRules[i].tp1Price > 0.0) {
+         bool hitTp1 = isBuy ? (mark >= g_tradeRules[i].tp1Price) : (mark <= g_tradeRules[i].tp1Price);
+         if(hitTp1) {
+            g_tradeRules[i].tp1Fired = true;
+            double fillPrice = 0.0;
+            double closedLots = ExecuteRulePartialClose(ticket, sym, isBuy, vol, g_tradeRules[i].tp1ClosePct, fillPrice);
+            if(closedLots > 0.0) {
+               double newSl = 0.0;
+               if(g_tradeRules[i].tp1MoveBe && PositionSelectByTicket(ticket)) {
+                  g_tradeRules[i].autoBeFired = true;
+                  newSl = ExecuteRuleMoveToBe(ticket, sym, isBuy, entry, PositionGetDouble(POSITION_SL), PositionGetDouble(POSITION_TP), g_tradeRules[i].autoBeOffsetPts);
+               }
+               EmitTradeRuleFired(ticket, sym, "tp1", fillPrice, closedLots, newSl);
+               if(PositionSelectByTicket(ticket)) vol = PositionGetDouble(POSITION_VOLUME);
+               else { RemoveTradeRuleAt(i); continue; }
+            }
+         }
+      }
+
+      if(!g_tradeRules[i].tp2Fired && g_tradeRules[i].tp2Price > 0.0) {
+         bool hitTp2 = isBuy ? (mark >= g_tradeRules[i].tp2Price) : (mark <= g_tradeRules[i].tp2Price);
+         if(hitTp2) {
+            g_tradeRules[i].tp2Fired = true;
+            double fillPrice = 0.0;
+            double closedLots = ExecuteRulePartialClose(ticket, sym, isBuy, vol, g_tradeRules[i].tp2ClosePct, fillPrice);
+            if(closedLots > 0.0) {
+               EmitTradeRuleFired(ticket, sym, "tp2", fillPrice, closedLots, 0.0);
+            }
+         }
+      }
+
+      if(g_tradeRules[i].autoBeFired && g_tradeRules[i].tp1Fired && g_tradeRules[i].tp2Fired) {
+         RemoveTradeRuleAt(i);
+      }
    }
 }
 
@@ -1173,6 +1503,23 @@ void HandleCalendarReq(const string line) {
 
 void HandleCommand(const string line) {
    string mtype = ExtractJsonString(line, "type");
+   if(mtype == "welcome") {
+      string srvTok = ExtractJsonString(line, "auth_token");
+      if(g_authToken == "" || srvTok != g_authToken) {
+         DisconnectBridge("welcome auth_token mismatch (untrusted bridge server)");
+         return;
+      }
+      if(!g_authed) {
+         g_authed = true;
+         Print("[TaviBridge] Mutual auth verified · streaming snapshots (symbols=", g_symbolCount, ")");
+         SendInitialSnapshots();
+      }
+      return;
+   }
+   if(!g_authed) {
+      DisconnectBridge("rejected command before authenticated welcome: " + mtype);
+      return;
+   }
    if(mtype == "ping") {
       long seq = (long)ExtractJsonNumber(line, "seq", 0);
       SendLine(StringFormat("{\"type\":\"pong\",\"seq\":%I64d,\"ea_ts_ms\":%I64u}", seq, GetTickCount64()));
@@ -1184,6 +1531,8 @@ void HandleCommand(const string line) {
       HandleOrderSend(line);
    } else if(mtype == "order_cancel") {
       HandleOrderCancel(line);
+   } else if(mtype == "order_modify") {
+      HandleOrderModify(line);
    } else if(mtype == "deals_req") {
       int days = (int)ExtractJsonNumber(line, "days", 90);
       SendDealsSnapshot(days);
@@ -1196,6 +1545,10 @@ void HandleCommand(const string line) {
       HandlePositionModify(line);
    } else if(mtype == "position_close") {
       HandlePositionClose(line);
+   } else if(mtype == "set_trade_rules") {
+      HandleSetTradeRules(line);
+   } else if(mtype == "clear_trade_rules") {
+      HandleClearTradeRules(line);
    } else if(mtype == "subscribe") {
       string tfStr = ExtractJsonString(line, "timeframe");
       if(tfStr != "") g_tf = ParseTimeframe(tfStr);
@@ -1276,12 +1629,12 @@ int OnInit() {
    InitDefaultSymbols();
    // Non-blocking OnInit: timer initiates connection so MT5 never cancels init
    EventSetMillisecondTimer(10);
-   Print("[TaviBridge] v1.49 initialized on ", _Symbol, " · DLLs=", TerminalInfoInteger(TERMINAL_DLLS_ALLOWED));
+   Print("[TaviBridge] v1.51 initialized on ", _Symbol, " · DLLs=", TerminalInfoInteger(TERMINAL_DLLS_ALLOWED));
    return(INIT_SUCCEEDED);
 }
 
 void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &result) {
-   if(!g_connected) return;
+   if(!g_connected || !g_authed) return;
    if(trans.type == TRADE_TRANSACTION_DEAL_ADD) {
       SendAccountState();
       SendPositionsSnapshot();
@@ -1303,10 +1656,12 @@ void OnDeinit(const int reason) {
 
 void OnTick() {
    if(!g_connected) return;
+   DrainInbound();
+   if(!g_connected || !g_authed) return;
    for(int i = 0; i < g_symbolCount; i++) {
       if(g_brokerSymbols[i] == _Symbol) PushSymbolTick(g_canonSymbols[i], g_brokerSymbols[i], g_lastTickMsc[i], true);
    }
-   DrainInbound();
+   EvaluateTradeRules();
 }
 
 void OnTimer() {
@@ -1315,12 +1670,20 @@ void OnTimer() {
       return;
    }
    DrainInbound();
+   if(!g_connected) return;
    ulong now = GetTickCount64();
+   if(!g_authed) {
+      if(now - g_connectMs >= 3000) {
+         DisconnectBridge("auth welcome timeout (3s)");
+      }
+      return;
+   }
    if(now - g_lastTickPushMs >= 50) {
       g_lastTickPushMs = now;
       for(int i = 0; i < g_symbolCount; i++) {
          PushSymbolTick(g_canonSymbols[i], g_brokerSymbols[i], g_lastTickMsc[i], false);
       }
+      EvaluateTradeRules();
    }
    if(g_dealsDirty && now - g_lastDealsPushMs >= 500) {
       g_dealsDirty = false;

@@ -77,7 +77,9 @@ fn parse_bottles_runner_name(prefix: &Path) -> Option<String> {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("Runner:") {
             let val = rest.trim().trim_matches(|c| c == '\'' || c == '"').trim();
-            if !val.is_empty() { return Some(val.to_string()); }
+            if !val.is_empty() && !val.contains("..") && !val.contains('/') && !val.contains('\\') {
+                return Some(val.to_string());
+            }
         }
     }
     None
@@ -131,7 +133,7 @@ fn resolve_flatpak_bottles_launcher(prefix: &Path, path_env: Option<&OsStr>) -> 
 fn crossover_bottle_name(prefix: &Path) -> Option<String> {
     let lower = norm_lower(prefix);
     if lower.contains("crossover/bottles/") || lower.contains("/.cxoffice/") {
-        prefix.file_name().and_then(|n| n.to_str()).map(|s| s.to_string())
+        prefix.file_name().and_then(|n| n.to_str()).filter(|s| !s.is_empty() && !s.starts_with('-')).map(|s| s.to_string())
     } else {
         None
     }

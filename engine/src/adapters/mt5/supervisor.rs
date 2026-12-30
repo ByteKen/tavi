@@ -2,6 +2,10 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use crate::adapters::mt5::bridge_token::{
+    delete_ini, publish_bridge_token_for_terminal, strip_password_from_ini,
+    sweep_stale_startup_inis, write_private_ini,
+};
 use crate::adapters::mt5::discovery::{
     discover_mt5_terminals, expand_user_path, install_ea_into_terminal, resolve_data_dir,
     write_ea_transport_preset,
@@ -33,9 +37,9 @@ struct Inner {
 }
 
 pub struct WindowsMt5Supervisor {
-    inner: Mutex<Inner>, keep_hidden: Arc<AtomicBool>,
+    inner: Arc<Mutex<Inner>>, keep_hidden: Arc<AtomicBool>,
     job: Option<ManagedProcessJob>, state_dir: Option<PathBuf>,
-    pid_file: Option<PathBuf>, ini_seq: AtomicU64,
+    pid_file: Option<PathBuf>, ini_seq: AtomicU64, bridge_token: Mutex<Option<String>>,
 }
 
 impl Inner {
@@ -54,8 +58,11 @@ impl Default for WindowsMt5Supervisor {
 
 impl WindowsMt5Supervisor {
     pub fn with_state_dir(app_dir: PathBuf) -> Self { Self::build(Some(app_dir)) }
+    pub fn set_bridge_token(&self, token: String) { if let Ok(mut g) = self.bridge_token.lock() { *g = Some(token); } }
 
     fn build(state_dir: Option<PathBuf>) -> Self {
+        if let Some(ref dir) = state_dir { sweep_stale_startup_inis(dir); }
+        sweep_stale_startup_inis(&std::env::temp_dir());
         let pid_file = state_dir.as_deref().map(pid_marker_path);
         let job = ManagedProcessJob::new();
         let adopted_pid = pid_file.as_deref().and_then(|marker| {
@@ -67,13 +74,14 @@ impl WindowsMt5Supervisor {
             } else { clear_pid_marker(marker); None }
         });
         Self {
-            inner: Mutex::new(Inner {
+            inner: Arc::new(Mutex::new(Inner {
                 state: SupervisorState::Stopped, child: None, managed_pid: adopted_pid,
                 launched_by_tavi: adopted_pid.is_some(), terminal_path: None, data_dir: None,
                 log_cursor: LogCursor::default(), temp_ini_path: None, passwordless_ini: None,
                 password_stripped: true, last_error: None,
-            }),
-            keep_hidden: Arc::new(AtomicBool::new(true)), job, state_dir, pid_file, ini_seq: AtomicU64::new(0),
+            })),
+            keep_hidden: Arc::new(AtomicBool::new(true)), job, state_dir, pid_file,
+            ini_seq: AtomicU64::new(0), bridge_token: Mutex::new(None),
         }
     }
 
@@ -92,12 +100,6 @@ impl WindowsMt5Supervisor {
         if let Some(ref m) = self.pid_file { write_pid_marker_with_identity(m, pid, read_process_identity(pid).as_deref()); }
     }
 }
-
-fn zero_overwrite_file(path: &Path) { if let Ok(m) = std::fs::metadata(path) { if m.len() > 0 { let _ = std::fs::write(path, vec![0u8; m.len() as usize]); } } }
-fn strip_password_from_ini(path: &Path, safe: &str) { zero_overwrite_file(path); let _ = std::fs::write(path, safe.as_bytes()); }
-fn delete_ini(path: &Path) { zero_overwrite_file(path); let _ = std::fs::remove_file(path); }
-#[cfg(unix)] fn write_private_ini(path: &Path, bytes: &[u8]) -> Result<(), ApiError> { use std::{io::Write, os::unix::fs::OpenOptionsExt}; let _ = std::fs::remove_file(path); std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).and_then(|mut f| f.write_all(bytes)).map_err(|e| ApiError::new("TEMP_INI_WRITE_ERROR", format!("Write startup INI failed: {e}"))) }
-#[cfg(not(unix))] fn write_private_ini(path: &Path, bytes: &[u8]) -> Result<(), ApiError> { std::fs::write(path, bytes).map_err(|e| ApiError::new("TEMP_INI_WRITE_ERROR", format!("Write startup INI failed: {e}"))) }
 
 impl WindowsMt5Supervisor {
     fn mark_disconnected_inner(g: &mut Inner, reason: Option<String>) {
@@ -158,6 +160,7 @@ impl TerminalSupervisorPort for WindowsMt5Supervisor {
             close_existing_unbridged_mt5(pref.as_deref());
         }
         install_ea_into_terminal(&profile.terminal_path)?;
+        if let Ok(Some(tok)) = self.bridge_token.lock().map(|g| g.clone()) { publish_bridge_token_for_terminal(&exe, &tok); }
         let data_dir = resolve_data_dir(&exe);
         // Named pipes do not cross Wine -> macOS/Linux host boundaries; default to local TCP there.
         #[cfg(windows)] let launch_profile = profile;
@@ -183,11 +186,11 @@ impl TerminalSupervisorPort for WindowsMt5Supervisor {
             std::thread::spawn(move || { for _ in 0..36 { std::thread::sleep(std::time::Duration::from_millis(250)); if !hide_flag.load(Ordering::Relaxed) { break; } let _ = set_mt5_windows_state(Some(pid), false); } });
         }
 
-        let (strip_path, strip_safe) = (ini_path.clone(), safe_ini.clone());
+        let (strip_path, strip_safe, inner_ref) = (ini_path.clone(), safe_ini.clone(), Arc::clone(&self.inner));
         let has_pwd = password.map(|s| !s.is_empty()).unwrap_or(false);
         if has_pwd {
             let secs = if cfg!(windows) { 10 } else { 45 };
-            std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(secs)); if strip_path.exists() { strip_password_from_ini(&strip_path, &strip_safe); } });
+            std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(secs)); if let Ok(mut g) = inner_ref.lock() { if !g.password_stripped && g.temp_ini_path.as_ref() == Some(&strip_path) { strip_password_from_ini(&strip_path, &strip_safe); g.password_stripped = true; } } });
         }
 
         let mut g = self.inner.lock().map_err(|_| ApiError::new("SUPERVISOR_LOCK_ERROR", "Lock poisoned."))?;

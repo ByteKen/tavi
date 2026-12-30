@@ -1,4 +1,5 @@
 pub mod bridge;
+pub mod bridge_token;
 pub mod discovery;
 pub mod listeners;
 pub mod log_tail;

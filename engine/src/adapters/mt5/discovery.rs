@@ -153,7 +153,7 @@ pub fn scan_mt5_folder_path(folder_path: &str) -> Result<Vec<Mt5TerminalInfo>, A
 }
 
 fn locate_bundled_ea(filename: &str) -> Option<PathBuf> {
-    let mut candidates = vec![PathBuf::from("bridge").join(filename), PathBuf::from("..").join("bridge").join(filename)];
+    let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("bridge").join(filename));
@@ -166,7 +166,12 @@ fn locate_bundled_ea(filename: &str) -> Option<PathBuf> {
             }
         }
     }
-    candidates.into_iter().find(|p| p.exists())
+    #[cfg(debug_assertions)]
+    {
+        candidates.push(PathBuf::from("bridge").join(filename));
+        candidates.push(PathBuf::from("..").join("bridge").join(filename));
+    }
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 fn files_have_same_bytes(a: &Path, b: &Path) -> bool {

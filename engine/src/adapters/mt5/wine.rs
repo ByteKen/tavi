@@ -160,9 +160,6 @@ pub fn discover_wine_mt5_exes() -> Vec<PathBuf> {
     out
 }
 
-#[cfg(not(windows))]
-pub fn locate_wine_binary() -> Option<PathBuf> { crate::adapters::mt5::wine_launcher::resolve_wine_launcher(None, None).map(|l| l.program) }
-
 #[cfg(unix)]
 pub fn shutdown_wine_prefix(prefix: &Path) { shutdown_wine_prefix_with_runner(prefix, None); }
 
@@ -172,10 +169,10 @@ pub fn shutdown_wine_prefix_with_runner(prefix: &Path, custom_runner: Option<&st
     let envs: Vec<(String, String)> = launcher.as_ref().map(|l| l.envs.clone())
         .unwrap_or_else(|| vec![("WINEPREFIX".into(), prefix.to_string_lossy().into_owned()), ("WINEDEBUG".into(), "-all".into())]);
     if let Some((prog, pre_args)) = launcher.as_ref().and_then(|l| l.wineboot_cmd.clone()) {
-        let _ = Command::new(prog).args(pre_args).arg("-e").envs(envs.iter().cloned()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        let _ = crate::adapters::platform::linux_cmd::host_command(prog).args(pre_args).arg("-e").envs(envs.iter().cloned()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
     }
     let (prog, pre_args) = launcher.and_then(|l| l.wineserver_cmd).unwrap_or_else(|| (PathBuf::from("wineserver"), Vec::new()));
-    let _ = Command::new(prog).args(pre_args).arg("-k").envs(envs).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    let _ = crate::adapters::platform::linux_cmd::host_command(prog).args(pre_args).arg("-k").envs(envs).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }
 
 /// Builds the OS-appropriate process command to launch `terminal64.exe` with `/config:<ini>`.
@@ -200,7 +197,7 @@ pub fn build_mt5_launch_command(
             "WINE_NOT_FOUND",
             "Wine not found for this prefix. Set a custom Wine/CrossOver/Whisky/Bottles runner in Advanced settings (or TAVI_WINE_BIN), or attach MT5 over TCP 127.0.0.1:7410.",
         ))?;
-        let mut cmd = Command::new(&launcher.program);
+        let mut cmd = crate::adapters::platform::linux_cmd::host_command(&launcher.program);
         cmd.args(&launcher.pre_args).envs(launcher.envs.iter().cloned()).arg(to_wine_windows_path(prefix.as_deref(), exe));
         if portable { cmd.arg("/portable"); }
         cmd.arg(format!("/config:{}", to_wine_windows_path(prefix.as_deref(), ini_path)));
