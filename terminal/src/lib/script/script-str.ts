@@ -8,11 +8,6 @@ import type { ScriptRuntimeVal } from './script.types';
 const MAX_STR_LEN = 65_536;
 const MAX_SPLIT_LEN = 20_000;
 
-function boundStr(s: string): string {
-  if (s.length > MAX_STR_LEN) throw new ScriptFailure(`String exceeded max length (${MAX_STR_LEN})`);
-  return s;
-}
-
 function mintickDecimals(mintick: number): number {
   if (!Number.isFinite(mintick) || mintick <= 0 || mintick >= 1) return 2;
   return Math.min(8, Math.max(0, Math.ceil(-Math.log10(mintick) - 1e-9)));
@@ -90,7 +85,23 @@ export function evalStrCall(
     }
     case 'replace_all': {
       const rep = typeof vals[2] === 'string' ? vals[2] : '';
-      return s1 ? boundStr(s0.split(s1).join(rep)) : s0;
+      if (!s1) return s0;
+      let out = '';
+      let from = 0;
+      while (from <= s0.length) {
+        const idx = s0.indexOf(s1, from);
+        if (idx === -1) {
+          const tail = s0.slice(from);
+          if (out.length + tail.length > MAX_STR_LEN) throw new ScriptFailure(`String exceeded max length (${MAX_STR_LEN})`);
+          out += tail;
+          break;
+        }
+        const segLen = idx - from;
+        if (out.length + segLen + rep.length > MAX_STR_LEN) throw new ScriptFailure(`String exceeded max length (${MAX_STR_LEN})`);
+        out += s0.slice(from, idx) + rep;
+        from = idx + s1.length;
+      }
+      return out;
     }
     case 'replace': {
       const rep = typeof vals[2] === 'string' ? vals[2] : '';
@@ -103,20 +114,32 @@ export function evalStrCall(
         if (idx === -1) return s0;
         from = idx + s1.length;
       }
-      return boundStr(s0.slice(0, idx) + rep + s0.slice(idx + s1.length));
+      if (s0.length - s1.length + rep.length > MAX_STR_LEN) throw new ScriptFailure(`String exceeded max length (${MAX_STR_LEN})`);
+      return s0.slice(0, idx) + rep + s0.slice(idx + s1.length);
     }
     case 'format': {
       if (typeof vals[0] !== 'string') return '';
-      return boundStr(s0.replace(/\{(\d+)(?:,([^}]*))?\}/g, (_, idxStr: string, spec?: string) => {
-        const arg = vals[Number(idxStr) + 1];
-        if (arg === null || arg === undefined) return 'NaN';
-        if (isEnumVal(arg)) return arg.title;
-        if (typeof arg === 'number' && spec) {
-          const clean = spec.replace(/^number,?/i, '').trim();
-          if (clean) return formatPineNumber(arg, clean, mintick);
-        }
-        return String(arg);
-      }));
+      const re = /\{(\d+)(?:,([^}]*))?\}/g;
+      let out = '';
+      let last = 0;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(s0)) !== null) {
+        const literal = s0.slice(last, m.index);
+        const arg = vals[Number(m[1]) + 1];
+        let rep: string;
+        if (arg === null || arg === undefined) rep = 'NaN';
+        else if (isEnumVal(arg)) rep = arg.title;
+        else if (typeof arg === 'number' && m[2]) {
+          const clean = m[2].replace(/^number,?/i, '').trim();
+          rep = clean ? formatPineNumber(arg, clean, mintick) : String(arg);
+        } else rep = String(arg);
+        if (out.length + literal.length + rep.length > MAX_STR_LEN) throw new ScriptFailure(`String exceeded max length (${MAX_STR_LEN})`);
+        out += literal + rep;
+        last = m.index + m[0].length;
+      }
+      const tail = s0.slice(last);
+      if (out.length + tail.length > MAX_STR_LEN) throw new ScriptFailure(`String exceeded max length (${MAX_STR_LEN})`);
+      return out + tail;
     }
     case 'format_time': {
       const ms = asNum(vals[0]);

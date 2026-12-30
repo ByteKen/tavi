@@ -3,7 +3,7 @@ import { getMarketDataset } from '@/hooks/use-market-stream';
 import { loadWarehouseBars, runStressTest } from '@/lib/backtest/backtest-engine-client';
 import { splitBarsForOos } from '@/lib/backtest/backtest-loop-engine';
 import { DEFAULT_PROP_FIRM_PRESETS } from '@/lib/backtest/backtest-stress-fallback';
-import { runStrategyBacktestAsync } from '@/lib/backtest/backtest-worker-client';
+import { runStrategyBacktestAsync, validatePineScriptAsync } from '@/lib/backtest/backtest-worker-client';
 import { isStrategyCode } from '@/lib/backtest/strategy-backtest-runner';
 import { MAX_DEEP_WAREHOUSE_BARS, useBacktestStore } from '@/stores/backtest-state';
 import { CUSTOM_RULE_ID, useBacktestStressStore } from '@/stores/backtest-stress-state';
@@ -11,7 +11,6 @@ import { useWorkspaceStore } from '@/stores/workspace-state';
 import {
   collectStaticPineWarnings,
   summarizeBacktestReport,
-  validatePineScriptLocally,
 } from './script-validate-utils';
 import type { BacktestConfig } from '@/lib/backtest/backtest.types';
 import type { ScriptValidateReqPayload } from '@/lib/bridge/agent-client.types';
@@ -112,7 +111,7 @@ export async function runMcpScriptValidation(req: ScriptValidateReqPayload): Pro
   let fullTrades: Array<{ netPnl: number; entryTime: number; exitTime: number }> = [];
 
   if (!useDeepWorker) {
-    report = validatePineScriptLocally({
+    report = await validatePineScriptAsync({
       code: req.code, bars, symbol: sym, timeframe: tf, spec, runBacktest: req.runBacktest, config: cfg, dataSource,
     });
     if (report.ok && report.isStrategy && req.runStressTest && bars.length >= 2) {

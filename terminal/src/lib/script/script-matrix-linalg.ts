@@ -1,7 +1,21 @@
 import { asNum } from './script-ta';
+import { ScriptFailure } from './script.types';
 import type { ScriptMatrixData, ScriptMatrixVal, ScriptRuntimeVal } from './script.types';
 
 const EPS = 1e-10;
+const MAX_LINALG_DIM = 64;
+const MAX_MAT_MULT_OPS = 5_000_000;
+const MAX_MAT_OP_MS = 250;
+
+function assertLinalgDim(m: ScriptMatrixData, op: string): void {
+  if (m.rows > MAX_LINALG_DIM || m.cols > MAX_LINALG_DIM) {
+    throw new ScriptFailure(`matrix.${op}() exceeded max dimension (${MAX_LINALG_DIM}x${MAX_LINALG_DIM})`);
+  }
+}
+
+function checkMatDeadline(deadline: number, op: string): void {
+  if (Date.now() > deadline) throw new ScriptFailure(`matrix.${op}() exceeded execution time limit`);
+}
 
 export function makeMatrix(rows: number, cols: number, data: ScriptRuntimeVal[]): ScriptMatrixVal {
   return { __matrix: { rows, cols, data } };
@@ -34,10 +48,15 @@ export function matTranspose(m: ScriptMatrixData): ScriptMatrixVal {
   return makeMatrix(m.cols, m.rows, data);
 }
 
-export function matMultMatrix(a: ScriptMatrixData, b: ScriptMatrixData): ScriptMatrixVal | null {
+export function matMultMatrix(a: ScriptMatrixData, b: ScriptMatrixData, maxCells = 100_000): ScriptMatrixVal | null {
   if (a.cols !== b.rows) return null;
-  const data = new Array<ScriptRuntimeVal>(a.rows * b.cols);
+  const outCells = a.rows * b.cols;
+  if (outCells > maxCells) throw new ScriptFailure(`matrix.mult() output exceeded max cells (${maxCells})`);
+  if (outCells * a.cols > MAX_MAT_MULT_OPS) throw new ScriptFailure(`matrix.mult() exceeded compute budget (${MAX_MAT_MULT_OPS} ops)`);
+  const deadline = Date.now() + MAX_MAT_OP_MS;
+  const data = new Array<ScriptRuntimeVal>(outCells);
   for (let r = 0; r < a.rows; r += 1) {
+    if ((r & 15) === 15) checkMatDeadline(deadline, 'mult');
     for (let c = 0; c < b.cols; c += 1) {
       let sum = 0;
       for (let k = 0; k < a.cols; k += 1) {
@@ -72,11 +91,13 @@ export function matMultVector(a: ScriptMatrixData, vec: readonly ScriptRuntimeVa
 
 export function matDet(m: ScriptMatrixData): number | null {
   if (m.rows !== m.cols || m.rows === 0) return null;
+  assertLinalgDim(m, 'det');
   const g = toNumericGrid(m);
   if (!g) return null;
-  const n = m.rows;
+  const n = m.rows, deadline = Date.now() + MAX_MAT_OP_MS;
   let det = 1;
   for (let i = 0; i < n; i += 1) {
+    if ((i & 7) === 7) checkMatDeadline(deadline, 'det');
     let pivot = i;
     for (let r = i + 1; r < n; r += 1) if (Math.abs(g[r][i]) > Math.abs(g[pivot][i])) pivot = r;
     if (Math.abs(g[pivot][i]) < EPS) return 0;
@@ -92,11 +113,13 @@ export function matDet(m: ScriptMatrixData): number | null {
 
 export function matInv(m: ScriptMatrixData): ScriptMatrixVal | null {
   if (m.rows !== m.cols || m.rows === 0) return null;
+  assertLinalgDim(m, 'inv');
   const g = toNumericGrid(m);
   if (!g) return null;
-  const n = m.rows;
+  const n = m.rows, deadline = Date.now() + MAX_MAT_OP_MS;
   const inv: number[][] = Array.from({ length: n }, (_, r) => Array.from({ length: n }, (__, c) => (r === c ? 1 : 0)));
   for (let i = 0; i < n; i += 1) {
+    if ((i & 7) === 7) checkMatDeadline(deadline, 'inv');
     let pivot = i;
     for (let r = i + 1; r < n; r += 1) if (Math.abs(g[r][i]) > Math.abs(g[pivot][i])) pivot = r;
     if (Math.abs(g[pivot][i]) < EPS) return null;
@@ -114,6 +137,7 @@ export function matInv(m: ScriptMatrixData): ScriptMatrixVal | null {
 
 export function matPinv(m: ScriptMatrixData): ScriptMatrixVal | null {
   if (m.rows === 0 || m.cols === 0) return null;
+  assertLinalgDim(m, 'pinv');
   if (m.rows === m.cols) { const exact = matInv(m); if (exact) return exact; }
   const t = matTranspose(m).__matrix;
   if (m.rows >= m.cols) {
@@ -127,10 +151,13 @@ export function matPinv(m: ScriptMatrixData): ScriptMatrixVal | null {
 }
 
 export function matRank(m: ScriptMatrixData): number {
+  assertLinalgDim(m, 'rank');
   const g = toNumericGrid(m);
   if (!g) return 0;
+  const deadline = Date.now() + MAX_MAT_OP_MS;
   let rank = 0;
   for (let c = 0; c < m.cols && rank < m.rows; c += 1) {
+    if ((c & 7) === 7) checkMatDeadline(deadline, 'rank');
     let pivot = rank;
     for (let r = rank + 1; r < m.rows; r += 1) if (Math.abs(g[r][c]) > Math.abs(g[pivot][c])) pivot = r;
     if (Math.abs(g[pivot][c]) < EPS) continue;
@@ -146,6 +173,7 @@ export function matRank(m: ScriptMatrixData): number {
 
 export function matPow(m: ScriptMatrixData, rawExp: number): ScriptMatrixVal | null {
   if (m.rows !== m.cols || m.rows === 0) return null;
+  assertLinalgDim(m, 'pow');
   const exp = Math.trunc(rawExp);
   if (exp < 0) { const inv = matInv(m); return inv ? matPow(inv.__matrix, -exp) : null; }
   const n = m.rows;
@@ -209,30 +237,4 @@ export function matEigen(m: ScriptMatrixData): { values: number[]; vectors: numb
     }
   }
   return { values: Array.from({ length: n }, (_, i) => g[i][i]), vectors: v };
-}
-
-export function checkMatrixPredicate(fn: string, m: ScriptMatrixData): boolean {
-  const sq = m.rows === m.cols && m.rows > 0;
-  if (fn === 'is_square') return sq;
-  if (fn === 'is_zero') return m.data.every((v) => (asNum(v) ?? 0) === 0);
-  if (fn === 'is_binary') return m.data.every((v) => { const n = asNum(v); return n === 0 || n === 1; });
-  if (fn === 'is_stochastic') {
-    if (m.rows === 0 || m.cols === 0) return false;
-    for (let r = 0; r < m.rows; r += 1) {
-      let s = 0;
-      for (let c = 0; c < m.cols; c += 1) { const n = asNum(m.data[r * m.cols + c]); if (n === null || n < 0) return false; s += n; }
-      if (Math.abs(s - 1) > 1e-6) return false;
-    }
-    return true;
-  }
-  if (!sq) return false;
-  const n = m.rows, at = (r: number, c: number) => asNum(m.data[r * n + c]) ?? 0;
-  if (fn === 'is_identity') { for (let r = 0; r < n; r += 1) for (let c = 0; c < n; c += 1) if (Math.abs(at(r, c) - (r === c ? 1 : 0)) > EPS) return false; return true; }
-  if (fn === 'is_diagonal') { for (let r = 0; r < n; r += 1) for (let c = 0; c < n; c += 1) if (r !== c && Math.abs(at(r, c)) > EPS) return false; return true; }
-  if (fn === 'is_antidiagonal') { for (let r = 0; r < n; r += 1) for (let c = 0; c < n; c += 1) if (r + c !== n - 1 && Math.abs(at(r, c)) > EPS) return false; return true; }
-  if (fn === 'is_symmetric') { for (let r = 0; r < n; r += 1) for (let c = r + 1; c < n; c += 1) if (Math.abs(at(r, c) - at(c, r)) > EPS) return false; return true; }
-  if (fn === 'is_antisymmetric') { for (let r = 0; r < n; r += 1) for (let c = 0; c < n; c += 1) if (Math.abs(at(r, c) + at(c, r)) > EPS) return false; return true; }
-  const isUpper = () => { for (let r = 1; r < n; r += 1) for (let c = 0; c < r; c += 1) if (Math.abs(at(r, c)) > EPS) return false; return true; };
-  const isLower = () => { for (let r = 0; r < n; r += 1) for (let c = r + 1; c < n; c += 1) if (Math.abs(at(r, c)) > EPS) return false; return true; };
-  return fn === 'is_upper_triangular' ? isUpper() : fn === 'is_lower_triangular' ? isLower() : isUpper() || isLower();
 }

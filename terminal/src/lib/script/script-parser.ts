@@ -3,15 +3,27 @@ import {
 } from './script-decl-parser';
 import { parseExpression, ParserCursor } from './script-expr-parser';
 import { tokenizeScript } from './script-lexer';
+import { ScriptFailure } from './script.types';
 import type { AstExpr, AstStmt, AstSwitchArm } from './script.types';
+
+const MAX_PARSE_DEPTH = 96;
 
 export function parseScript(source: string): AstStmt[] {
   const cur = new ParserCursor(tokenizeScript(source));
-  const parseExpr = (): AstExpr => parseExpression(cur, {
+  let depth = 0;
+  const withDepth = <T,>(fn: () => T): T => {
+    if (depth >= MAX_PARSE_DEPTH) {
+      const tk = cur.peek();
+      throw new ScriptFailure(`Maximum nesting depth (${MAX_PARSE_DEPTH}) exceeded`, tk.line, tk.col);
+    }
+    depth += 1;
+    try { return fn(); } finally { depth -= 1; }
+  };
+  const parseExpr = (): AstExpr => withDepth(() => parseExpression(cur, {
     parseIf: parseIfStmt, parseSwitch: parseSwitchExpr, parseFor: parseForStmt, parseWhile: parseWhileStmt,
-  });
+  }));
 
-  const parseBlock = (): AstStmt[] => {
+  const parseBlock = (): AstStmt[] => withDepth(() => {
     cur.skipNewlines();
     if (cur.match('indent')) {
       const body: AstStmt[] = [];
@@ -24,7 +36,7 @@ export function parseScript(source: string): AstStmt[] {
       return body;
     }
     return [parseStmt()];
-  };
+  });
 
   const looksLikeTypedDecl = (): boolean => {
     const { count } = scanTypePrefix(cur, 0);

@@ -1,4 +1,5 @@
 import { evaluateScript } from '@/lib/script/script-runtime';
+import { parseDateBoundaryUtc } from './backtest-date-utils';
 import { computeBacktestMetrics } from './backtest-metrics';
 import { computeTradesAnalysis } from './backtest-trades-analysis';
 import type { Bar, SymbolCode, SymbolSpec, Timeframe } from '@/lib/market/market.types';
@@ -27,21 +28,13 @@ export function isStrategyCode(code: string): boolean {
   return /\bstrategy\s*\(/.test(code) || /\bstrategy\.(entry|order|close|exit)\s*\(/.test(code);
 }
 
-function parseIsoBoundary(dateStr: string, endOfDay: boolean): number | null {
-  const trimmed = dateStr.trim();
-  if (!trimmed) return null;
-  const suffix = endOfDay ? 'T23:59:59Z' : 'T00:00:00Z';
-  const ms = Date.parse(trimmed.includes('T') ? trimmed : `${trimmed}${suffix}`);
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
-}
-
 export function runStrategyBacktest(params: RunStrategyBacktestParams): BacktestReport {
   const {
     scriptId, scriptName, code, inputOverrides, bars: rawBars, symbol, timeframe, spec, dataSourceLabel, config,
     secondaryBars, lowerTfBars, magnifierBars, magnifierTimeframe, libraries,
   } = params;
-  const fromTime = parseIsoBoundary(config.fromDate, false);
-  const toTime = parseIsoBoundary(config.toDate, true);
+  const fromTime = parseDateBoundaryUtc(config.fromDate, false);
+  const toTime = parseDateBoundaryUtc(config.toDate, true);
   const hasDateRange = fromTime !== null || toTime !== null;
   const bars = !hasDateRange && config.maxBars !== null && config.maxBars > 0 && rawBars.length > config.maxBars
     ? rawBars.slice(-config.maxBars)

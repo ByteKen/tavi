@@ -105,9 +105,17 @@ export function dispatchArrayExtraCall(
     }
     case 'join': {
       const sep = asStr(getArg(1, 'separator')) ?? ',';
-      const joined = arr.map((v) => (v === null || v === undefined ? '' : String(v))).join(sep);
-      if (joined.length > MAX_JOIN_STR_LEN) throw new ScriptFailure(`array.join exceeded max string length (${MAX_JOIN_STR_LEN})`);
-      return joined;
+      let total = 0;
+      const parts: string[] = [];
+      for (let i = 0; i < arr.length; i += 1) {
+        const piece = arr[i] === null || arr[i] === undefined ? '' : String(arr[i]);
+        total += piece.length + (i > 0 ? sep.length : 0);
+        if (total > MAX_JOIN_STR_LEN) {
+          throw new ScriptFailure(`array.join exceeded max string length (${MAX_JOIN_STR_LEN})`);
+        }
+        parts.push(piece);
+      }
+      return parts.join(sep);
     }
     case 'lastindexof': return arr.lastIndexOf(getArg(1, 'value') ?? null);
     case 'fill': {
@@ -118,9 +126,15 @@ export function dispatchArrayExtraCall(
       return null;
     }
     case 'range': {
-      const nums = numericValues(arr);
-      if (nums.length === 0) return null;
-      return Math.max(...nums) - Math.min(...nums);
+      let lo: number | null = null;
+      let hi: number | null = null;
+      for (const v of arr) {
+        const n = asNum(v);
+        if (n === null) continue;
+        if (lo === null || n < lo) lo = n;
+        if (hi === null || n > hi) hi = n;
+      }
+      return lo !== null && hi !== null ? hi - lo : null;
     }
     case 'median': {
       const nums = numericValues(arr).sort((a, b) => a - b);

@@ -6,8 +6,8 @@ export {
   computeDateCoverage,
   parseDateBoundaryUtc,
   toIsoDateUtc,
-} from './backtest-date-utils';
-export type { DateCoverageInfo } from './backtest-date-utils';
+} from '@/lib/backtest/backtest-date-utils';
+export type { DateCoverageInfo } from '@/lib/backtest/backtest-date-utils';
 
 export type TradeFilter = 'all' | 'wins' | 'losses' | 'long' | 'short';
 export type TradeSortKey = 'num' | 'netPnl' | 'rMultiple' | 'mfe' | 'mae' | 'bars';

@@ -1,4 +1,4 @@
-import { isTauriRuntime } from '@/lib/bridge/mt5-client';
+import { isTauriRuntime, tauriInvoke } from '@/lib/tauri-ipc';
 import { resampleBars, resolveFetchPlan } from '@/lib/market/timeframe-utils';
 import {
   DEFAULT_PROP_FIRM_PRESETS,
@@ -10,11 +10,6 @@ import type {
   BarWarehouseStats, PropFirmMatchSummary, PropFirmRule, StressTestRequest,
   StressTestResult, StressTradeInput,
 } from './backtest-stress.types';
-
-async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<T>(cmd, args);
-}
 
 export async function getWarehouseStats(symbol: SymbolCode, timeframe: Timeframe): Promise<BarWarehouseStats | null> {
   if (!isTauriRuntime()) return null;

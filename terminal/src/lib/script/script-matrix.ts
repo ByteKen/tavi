@@ -1,4 +1,5 @@
-import { checkMatrixPredicate, makeMatrix, matDet, matEigen, matInv, matKron, matMultMatrix, matMultScalar, matMultVector, matPinv, matPow, matRank, matTranspose } from './script-matrix-linalg';
+import { makeMatrix, matDet, matEigen, matInv, matKron, matMultMatrix, matMultScalar, matMultVector, matPinv, matPow, matRank, matTranspose } from './script-matrix-linalg';
+import { checkMatrixPredicate } from './script-matrix-predicates';
 import { isArrayVal } from './script-objects';
 import { asStr } from './script-outputs';
 import { asNum } from './script-ta';
@@ -98,8 +99,12 @@ export function dispatchMatrixCall(fn: string, getArg: ArgGetter, loc: SrcLoc): 
       const items = isArrayVal(arr) ? arr.__array : [];
       const cols = m.cols > 0 ? m.cols : items.length;
       if ((m.rows + 1) * cols > MAX_MATRIX_CELLS) throw new ScriptFailure(`Matrix exceeded max cells (${MAX_MATRIX_CELLS})`, loc.line, loc.col);
-      const rowData = Array.from({ length: cols }, (_, c) => items[c] ?? null);
-      m.data.splice(idx * cols, 0, ...rowData);
+      const pos = idx * cols;
+      const next = new Array<ScriptRuntimeVal>(m.data.length + cols);
+      for (let i = 0; i < pos; i += 1) next[i] = m.data[i];
+      for (let c = 0; c < cols; c += 1) next[pos + c] = items[c] ?? null;
+      for (let i = pos; i < m.data.length; i += 1) next[i + cols] = m.data[i];
+      m.data = next;
       m.rows += 1; m.cols = cols;
       return null;
     }
@@ -156,7 +161,8 @@ export function dispatchMatrixCall(fn: string, getArg: ArgGetter, loc: SrcLoc): 
     case 'concat': {
       const o = getArg(1, 'id2');
       if (isMatrixVal(o) && o.__matrix.cols === m.cols && (m.rows + o.__matrix.rows) * m.cols <= MAX_MATRIX_CELLS) {
-        m.data.push(...o.__matrix.data); m.rows += o.__matrix.rows;
+        for (const item of o.__matrix.data) m.data.push(item);
+        m.rows += o.__matrix.rows;
       }
       return target;
     }
@@ -171,8 +177,16 @@ export function dispatchMatrixCall(fn: string, getArg: ArgGetter, loc: SrcLoc): 
     }
     case 'sum': { const nums = numericCells(m); return nums.reduce((s, x) => s + x, 0); }
     case 'avg': { const nums = numericCells(m); return nums.length > 0 ? nums.reduce((s, x) => s + x, 0) / nums.length : null; }
-    case 'min': { const nums = numericCells(m); return nums.length > 0 ? Math.min(...nums) : null; }
-    case 'max': { const nums = numericCells(m); return nums.length > 0 ? Math.max(...nums) : null; }
+    case 'min': {
+      let best: number | null = null;
+      for (const v of m.data) { const n = asNum(v); if (n !== null && (best === null || n < best)) best = n; }
+      return best;
+    }
+    case 'max': {
+      let best: number | null = null;
+      for (const v of m.data) { const n = asNum(v); if (n !== null && (best === null || n > best)) best = n; }
+      return best;
+    }
     case 'median': {
       const nums = numericCells(m).sort((a, b) => a - b);
       if (nums.length === 0) return null;
@@ -197,7 +211,7 @@ export function dispatchMatrixCall(fn: string, getArg: ArgGetter, loc: SrcLoc): 
     case 'transpose': return matTranspose(m);
     case 'mult': {
       const o = getArg(1, 'id2');
-      if (isMatrixVal(o)) return matMultMatrix(m, o.__matrix);
+      if (isMatrixVal(o)) return matMultMatrix(m, o.__matrix, MAX_MATRIX_CELLS);
       if (isArrayVal(o)) return matMultVector(m, o.__array);
       const s = asNum(o);
       return s !== null ? matMultScalar(m, s) : null;
