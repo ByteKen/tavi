@@ -4,7 +4,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 use tavi_lib::adapters::agent::hub::AgentHub;
 use tavi_lib::adapters::mt5::bridge::Mt5BridgeServer;
-use tavi_lib::adapters::mt5::listeners::serve_stream;
+use tavi_lib::adapters::mt5::listeners::serve_authenticated_stream;
 use tavi_lib::domain::market::{AccountSnapshot, Bar};
 
 #[test]
@@ -35,10 +35,10 @@ async fn bridge_listener_drops_oversized_unterminated_frame() {
     let (srv_io, mut cli_io) = tokio::io::duplex(65_536);
     let b_srv = Arc::clone(&bridge);
     let handle = tokio::spawn(async move {
-        serve_stream(b_srv, "LOCAL_TCP", srv_io).await;
+        serve_authenticated_stream(b_srv, "LOCAL_TCP", srv_io).await;
     });
 
-    // Stream > 4 MiB without newline; serve_stream must terminate and detach
+    // Stream > 4 MiB without newline; serve_authenticated_stream must terminate and detach
     let chunk = vec![b'A'; 65_536];
     for _ in 0..70 {
         if cli_io.write_all(&chunk).await.is_err() {
@@ -46,7 +46,7 @@ async fn bridge_listener_drops_oversized_unterminated_frame() {
         }
     }
     let res = tokio::time::timeout(Duration::from_secs(2), handle).await;
-    assert!(res.is_ok(), "serve_stream must exit promptly on oversized frame");
+    assert!(res.is_ok(), "serve_authenticated_stream must exit promptly on oversized frame");
     assert!(!bridge.is_connected());
 }
 

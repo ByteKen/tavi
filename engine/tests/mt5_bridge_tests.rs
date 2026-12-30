@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tavi_lib::adapters::mt5::bridge::{Mt5BridgeServer, OrderReply};
-use tavi_lib::adapters::mt5::listeners::serve_stream;
+use tavi_lib::adapters::mt5::listeners::serve_authenticated_stream;
 use tavi_lib::domain::bridge_protocol::EaOutboundMsg;
 
 #[tokio::test]
@@ -10,21 +10,26 @@ async fn duplex_stream_handles_hello_ping_and_order_ack() {
     let bridge = Arc::new(Mt5BridgeServer::default());
     let (server_io, client_io) = tokio::io::duplex(4096);
 
+    let token = bridge.auth_token().to_string();
     let srv_bridge = Arc::clone(&bridge);
     tokio::spawn(async move {
-        serve_stream(srv_bridge, "NAMED_PIPE", server_io).await;
+        serve_authenticated_stream(srv_bridge, "NAMED_PIPE", server_io).await;
     });
 
     let (cr, mut cw) = tokio::io::split(client_io);
     let mut clines = BufReader::new(cr).lines();
 
+    cw.write_all(
+        format!(
+            "{{\"type\":\"hello\",\"protocol\":\"tavi.bridge.v1\",\"ea_version\":\"1.51\",\"transport\":\"NAMED_PIPE\",\"login\":\"12345\",\"server\":\"Demo\",\"auth_token\":\"{token}\"}}\n"
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
+
     let welcome = clines.next_line().await.unwrap().unwrap();
     assert!(welcome.contains("welcome"));
-
-    cw.write_all(b"{\"type\":\"hello\",\"protocol\":\"tavi.bridge.v1\",\"ea_version\":\"1.47\",\"transport\":\"NAMED_PIPE\",\"login\":\"12345\",\"server\":\"Demo\"}\n")
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(30)).await;
     assert!(bridge.is_connected());
 
     let seq = bridge.send_ping().expect("ping");
@@ -82,13 +87,22 @@ async fn detach_if_stale_tears_down_stream_immediately_so_ea_can_reconnect_and_t
     let bridge = Arc::new(Mt5BridgeServer::default());
     let (server_io, client_io) = tokio::io::duplex(4096);
 
+    let token = bridge.auth_token().to_string();
     let srv_bridge = Arc::clone(&bridge);
     let handle = tokio::spawn(async move {
-        serve_stream(srv_bridge, "NAMED_PIPE", server_io).await;
+        serve_authenticated_stream(srv_bridge, "NAMED_PIPE", server_io).await;
     });
 
-    let (cr, _cw) = tokio::io::split(client_io);
+    let (cr, mut cw) = tokio::io::split(client_io);
     let mut clines = BufReader::new(cr).lines();
+    cw.write_all(
+        format!(
+            "{{\"type\":\"hello\",\"protocol\":\"tavi.bridge.v1\",\"ea_version\":\"1.51\",\"transport\":\"NAMED_PIPE\",\"login\":\"12345\",\"server\":\"Demo\",\"auth_token\":\"{token}\"}}\n"
+        )
+        .as_bytes(),
+    )
+    .await
+    .unwrap();
     let _welcome = clines.next_line().await.unwrap().unwrap();
     assert!(bridge.is_connected());
 

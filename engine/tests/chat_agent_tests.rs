@@ -10,7 +10,7 @@ use tavi_lib::domain::chat::{
 };
 use tavi_lib::domain::market::{ApiError, Bar};
 use tavi_lib::domain::structure::LiveQuoteSnapshot;
-use tavi_lib::ports::secrets::CredentialStorePort;
+use tavi_lib::ports::secrets::{CredentialNamespace, CredentialStorePort};
 use tavi_lib::use_cases::chat::agent::build_chat_system_prompt;
 use tavi_lib::use_cases::market_status::classify_market_status;
 use tavi_lib::use_cases::chat::web_extract::{
@@ -21,28 +21,28 @@ use tavi_lib::use_cases::chat::web_guard::{is_public_ip, validate_public_https_u
 
 #[derive(Default)]
 struct MemoryVault {
-    entries: Mutex<HashMap<(String, String), String>>,
+    entries: Mutex<HashMap<(String, String, String), String>>,
 }
 
 impl CredentialStorePort for MemoryVault {
-    fn save_password(&self, server: &str, login: &str, password: &str) -> Result<(), ApiError> {
-        self.entries.lock().unwrap().insert((server.into(), login.into()), password.into());
+    fn save_secret(&self, ns: CredentialNamespace, scope: &str, account: &str, password: &str) -> Result<(), ApiError> {
+        self.entries.lock().unwrap().insert((ns.target_prefix().into(), scope.into(), account.into()), password.into());
         Ok(())
     }
 
-    fn load_password(&self, server: &str, login: &str) -> Result<Option<String>, ApiError> {
-        Ok(self.entries.lock().unwrap().get(&(server.into(), login.into())).cloned())
+    fn load_secret(&self, ns: CredentialNamespace, scope: &str, account: &str) -> Result<Option<String>, ApiError> {
+        Ok(self.entries.lock().unwrap().get(&(ns.target_prefix().into(), scope.into(), account.into())).cloned())
     }
 
-    fn delete_password(&self, server: &str, login: &str) -> Result<(), ApiError> {
-        self.entries.lock().unwrap().remove(&(server.into(), login.into()));
+    fn delete_secret(&self, ns: CredentialNamespace, scope: &str, account: &str) -> Result<(), ApiError> {
+        self.entries.lock().unwrap().remove(&(ns.target_prefix().into(), scope.into(), account.into()));
         Ok(())
     }
 }
 
 #[test]
 fn masks_api_keys_without_exposing_secret() {
-    assert_eq!(mask_api_key("sk-proj-1234567890abcd"), "sk-p…abcd");
+    assert_eq!(mask_api_key("sk-proj-1234567890abcd"), "••••abcd");
     assert_eq!(mask_api_key("short"), "••••");
 }
 
@@ -64,7 +64,7 @@ fn stores_and_deletes_provider_keys_in_vault_never_in_json_config() {
 
     let saved_status = save_provider_api_key(&vault, AiProviderId::Anthropic, "sk-ant-api03-secret9999").unwrap();
     assert!(saved_status.configured);
-    assert_eq!(saved_status.key_hint.as_deref(), Some("sk-a…9999"));
+    assert_eq!(saved_status.key_hint.as_deref(), Some("••••9999"));
     assert_eq!(
         load_provider_api_key(&vault, AiProviderId::Anthropic).unwrap().as_deref(),
         Some("sk-ant-api03-secret9999")

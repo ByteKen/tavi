@@ -27,23 +27,23 @@ use tavi_lib::domain::data_source::router::{
     ProviderAvailability, SymbolAssetClass,
 };
 use tavi_lib::domain::market::{ApiError, Bar};
-use tavi_lib::ports::secrets::CredentialStorePort;
+use tavi_lib::ports::secrets::{CredentialNamespace, CredentialStorePort};
 
 #[derive(Default)]
 struct MemoryVault {
-    entries: Mutex<HashMap<(String, String), String>>,
+    entries: Mutex<HashMap<(String, String, String), String>>,
 }
 
 impl CredentialStorePort for MemoryVault {
-    fn save_password(&self, server: &str, login: &str, password: &str) -> Result<(), ApiError> {
-        self.entries.lock().unwrap().insert((server.into(), login.into()), password.into());
+    fn save_secret(&self, ns: CredentialNamespace, scope: &str, account: &str, password: &str) -> Result<(), ApiError> {
+        self.entries.lock().unwrap().insert((ns.target_prefix().into(), scope.into(), account.into()), password.into());
         Ok(())
     }
-    fn load_password(&self, server: &str, login: &str) -> Result<Option<String>, ApiError> {
-        Ok(self.entries.lock().unwrap().get(&(server.into(), login.into())).cloned())
+    fn load_secret(&self, ns: CredentialNamespace, scope: &str, account: &str) -> Result<Option<String>, ApiError> {
+        Ok(self.entries.lock().unwrap().get(&(ns.target_prefix().into(), scope.into(), account.into())).cloned())
     }
-    fn delete_password(&self, server: &str, login: &str) -> Result<(), ApiError> {
-        self.entries.lock().unwrap().remove(&(server.into(), login.into()));
+    fn delete_secret(&self, ns: CredentialNamespace, scope: &str, account: &str) -> Result<(), ApiError> {
+        self.entries.lock().unwrap().remove(&(ns.target_prefix().into(), scope.into(), account.into()));
         Ok(())
     }
 }

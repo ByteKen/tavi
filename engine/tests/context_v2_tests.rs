@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tavi_lib::adapters::agent::hub::AgentHub;
 use tavi_lib::adapters::mcp::server::{dispatch_mcp_json_rpc, McpDeps};
 use tavi_lib::adapters::mt5::bridge::Mt5BridgeServer;
-use tavi_lib::adapters::mt5::listeners::serve_stream;
+use tavi_lib::adapters::mt5::listeners::serve_authenticated_stream;
 use tavi_lib::adapters::mtf_cache::ensure_mtf_warm;
 use tavi_lib::adapters::storage::sqlite_repo::SqliteWorkspaceRepo;
 use tavi_lib::domain::context_v2::{EventMode, StructureQuality, SwingScope};
@@ -167,14 +167,14 @@ async fn mtf_lazy_fetch_warms_htf_and_enforces_1500ms_timeout() {
     let bridge = Arc::new(Mt5BridgeServer::default());
     let hub = Arc::new(AgentHub::default());
     let (srv_io, cli_io) = tokio::io::duplex(65_536);
+    let token = bridge.auth_token().to_string();
     let b_srv = Arc::clone(&bridge);
-    tokio::spawn(async move { serve_stream(b_srv, "LOCAL_TCP", srv_io).await; });
+    tokio::spawn(async move { serve_authenticated_stream(b_srv, "LOCAL_TCP", srv_io).await; });
 
     let (cr, mut cw) = tokio::io::split(cli_io);
     let mut clines = BufReader::new(cr).lines();
+    cw.write_all(format!("{{\"type\":\"hello\",\"protocol\":\"tavi.bridge.v1\",\"ea_version\":\"1.51\",\"transport\":\"LOCAL_TCP\",\"login\":\"1\",\"server\":\"Demo\",\"auth_token\":\"{token}\"}}\n").as_bytes()).await.unwrap();
     let _welcome = clines.next_line().await.unwrap().unwrap();
-    cw.write_all(b"{\"type\":\"hello\",\"protocol\":\"tavi.bridge.v1\",\"ea_version\":\"1.44\",\"transport\":\"LOCAL_TCP\",\"login\":\"1\",\"server\":\"Demo\"}\n").await.unwrap();
-    tokio::time::sleep(Duration::from_millis(20)).await;
 
     // Respond only to 1H with 35 bars; intentionally ignore 4H to verify hard 1500ms timeout!
     let responder = tokio::spawn(async move {
