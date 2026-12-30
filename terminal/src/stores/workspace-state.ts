@@ -12,6 +12,7 @@ import { workspaceStorage } from '@/lib/persistence/workspace-storage';
 import { checkRiskGuards } from '@/lib/risk/risk-utils';
 import { useReplayStore } from './replay-state';
 import { checkDailyDdLockoutGuard } from './dd-lockout-state';
+import { checkPropShieldOrderGuard } from './prop-shield-state';
 import { checkPreTradeChecklistGuard, resetChecklistAfterOrder } from './trade-checklist-state';
 import {
   applyClosePosition, applyConfirmedClosePositions, computeCloseLots, computeTodayRealizedPnl,
@@ -26,7 +27,6 @@ import type {
 import type { OrderOpenParams, TicketPreset } from './workspace-actions-utils';
 
 export type { OrderOpenParams, TicketPreset } from './workspace-actions-utils';
-
 const SAVED_PREFS = loadWorkspacePrefs();
 
 interface WorkspaceStore {
@@ -137,7 +137,8 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const spread = tickBus.getLatest(params.symbol)?.spreadPips ?? 0;
     const ddCheck = checkDailyDdLockoutGuard(s.balance, s.equity, s.realizedDayPnl, s.positions, s.riskGuards.maxDailyDrawdownPct);
     const effectiveDdPct = ddCheck.overridden ? 0 : ddCheck.ddPct;
-    const blocked = ddCheck.reason ?? checkPreTradeChecklistGuard() ?? checkRiskGuards(params.lots, spread, effectiveDdPct, s.riskGuards);
+    const shieldBlocked = checkPropShieldOrderGuard({ symbol: params.symbol, history: s.history, isPaper: false }).blockedReason;
+    const blocked = ddCheck.reason ?? shieldBlocked ?? checkPreTradeChecklistGuard() ?? checkRiskGuards(params.lots, spread, effectiveDdPct, s.riskGuards);
     if (blocked) { set({ guardError: blocked }); s.appendBridgeLog('WARN', `Risk guard blocked order: ${blocked}`); return; }
 
     const orderType = params.orderType ?? 'MARKET';
@@ -184,7 +185,7 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     const nextSl = field === 'sl' ? price : target.sl, nextTp = field === 'tp' ? price : target.tp;
     set((s) => ({ positions: s.positions.map((p) => (p.id === id ? { ...p, sl: nextSl, tp: nextTp } : p)) }));
     void mt5Client.modifyPosition(id, nextSl, nextTp)
-      .then(() => get().appendBridgeLog('INFO', `Modified ${field.toUpperCase()} on ${target.symbol} → ${price.toFixed(getSymbolSpec(target.symbol).precision)}`, get().bridge.rttMs))
+      .then(() => { const msg = `Modified ${field.toUpperCase()} on ${target.symbol} → ${price.toFixed(getSymbolSpec(target.symbol).precision)}`; set({ orderNotice: msg }); get().appendBridgeLog('INFO', msg, get().bridge.rttMs); })
       .catch((err) => {
         const msg = extractErrorMessage(err);
         set((s) => ({ positions: s.positions.map((p) => (p.id === id ? { ...p, sl: prevSl, tp: prevTp } : p)), guardError: msg }));
@@ -231,20 +232,18 @@ export const useWorkspaceStore = create<WorkspaceStore>((set, get) => ({
     if (useReplayStore.getState().status === 'active') return;
     const prev = get().pendingOrders;
     const target = prev.find((o) => o.id === id);
-    set({ pendingOrders: prev.filter((o) => o.id !== id) });
+    set({ pendingOrders: prev.filter((o) => o.id !== id), orderNotice: !mt5Client.isNative() ? `Cancelled pending order #${id}` : get().orderNotice });
     if (!mt5Client.isNative() || !get().bridge.connected) return;
     void mt5Client.cancelOrder(id)
-      .then(() => get().appendBridgeLog('INFO', `Cancelled pending order #${id}${target ? ` (${target.symbol})` : ''}`, get().bridge.rttMs))
-      .catch((err) => { set({ pendingOrders: prev }); get().appendBridgeLog('WARN', `Cancel failed: ${extractErrorMessage(err)}`); });
+      .then(() => { const msg = `Cancelled pending order #${id}${target ? ` (${target.symbol})` : ''}`; set({ orderNotice: msg }); get().appendBridgeLog('INFO', msg, get().bridge.rttMs); })
+      .catch((err) => { const msg = `Cancel failed: ${extractErrorMessage(err)}`; set({ pendingOrders: prev, guardError: msg }); get().appendBridgeLog('WARN', msg); });
   },
   addJournalEntry: (draft) => {
     const entry: JournalEntry = { ...draft, id: `jrn-${Date.now()}`, createdAtUtc: utcIsoTimestamp() };
-    const next = [entry, ...get().journal];
-    set({ journal: next }); void workspaceStorage.saveJournalEntry(entry, next);
+    const next = [entry, ...get().journal]; set({ journal: next }); void workspaceStorage.saveJournalEntry(entry, next);
   },
   deleteJournalEntry: (id) => {
-    const next = get().journal.filter((j) => j.id !== id);
-    set({ journal: next }); void workspaceStorage.deleteJournalEntry(id, next);
+    const next = get().journal.filter((j) => j.id !== id); set({ journal: next }); void workspaceStorage.deleteJournalEntry(id, next);
   },
 }));
 if (import.meta.hot) import.meta.hot.dispose(() => window.location.reload());

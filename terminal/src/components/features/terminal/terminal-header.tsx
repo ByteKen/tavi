@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { useDataSourceStore, resolveHeaderSourceBadge } from '@/stores/data-source-state';
 import { useShareStore } from '@/stores/share-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
+import { ChartLayoutSwitcher } from './chart-layout-switcher';
 import { IndicatorsHeaderButton } from './indicators-header-button';
 import { HeaderClockView } from './header-clock-view';
 import { TimeframePickerView } from './timeframe-picker-view';
@@ -27,7 +28,6 @@ export function TerminalHeader() {
 
   return (
     <header
-      data-tauri-drag-region
       onMouseDown={handleTitlebarMouseDown}
       className="flex h-[44px] w-full shrink-0 select-none items-center justify-between gap-2 border-b border-line bg-surface pl-3 pr-0 text-[12px]"
     >
@@ -43,6 +43,7 @@ export function TerminalHeader() {
         <Divider />
 
         <TimeframePickerView timeframe={timeframe} onSelect={setTimeframe} />
+        <ChartLayoutSwitcher />
 
         <Divider />
 

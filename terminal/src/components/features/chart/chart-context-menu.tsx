@@ -1,22 +1,24 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { AlarmClockPlus, ArrowRight, CalendarClock, Check, Copy, Crosshair, Move, RotateCcw, Settings, Trash2 } from 'lucide-react';
+import { ArrowRight, CalendarClock, Check, Crosshair, History, Layers, Move, RotateCcw, Settings, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { agentClient } from '@/lib/bridge/agent-client';
+import { POSITION_DISPLAY_MODES } from '@/lib/drawings/position-cluster-utils';
 import { isSameLocalDay, normalizeImpact, parseEventTimeMs, symbolCurrencies } from '@/lib/history/economic-calendar-utils';
 import { tickBus } from '@/lib/market/tick-bus';
 import { formatShortcut } from '@/lib/platform';
 import { buildPositionTicketPreset, isPositionDrawingKind } from '@/lib/risk/position-to-ticket-utils';
-import { formatPrice } from '@/lib/risk/risk-utils';
 import { loadTicketLots } from '@/lib/risk/ticket-storage';
 import { cn } from '@/lib/utils';
 import { useAgentStore } from '@/stores/agent-state';
-import { useAlertStore } from '@/stores/alert-state';
 import { useDrawingStore } from '@/stores/drawing-state';
 import { useEconomicCalendarStore } from '@/stores/economic-calendar-state';
 import { useFibTemplatesStore } from '@/stores/fib-templates-state';
 import { isLivePaperModeActive, usePaperTradingStore } from '@/stores/paper-trading-state';
 import { getReplaySimulatedQuote, useReplayStore } from '@/stores/replay-state';
+import { toast } from '@/stores/toast-state';
+import { useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
+import { ChartContextPriceActions } from './chart-context-price-actions';
 import type { SymbolSpec } from '@/lib/market/market.types';
 
 export interface ChartContextMenuState {
@@ -30,11 +32,12 @@ interface ChartContextMenuProps {
   boundsWidth: number;
   boundsHeight: number;
   spec: SymbolSpec;
+  symbolOverride?: string;
   onClose: () => void;
 }
 
 const MENU_W = 282;
-const MENU_EST_H = 316;
+const MENU_EST_H = 382;
 const PAD = 8;
 
 export function ChartContextMenu({
@@ -42,11 +45,13 @@ export function ChartContextMenu({
   boundsWidth,
   boundsHeight,
   spec,
+  symbolOverride,
   onClose,
 }: ChartContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
 
-  const symbol = useWorkspaceStore((s) => s.symbol);
+  const wsSymbol = useWorkspaceStore((s) => s.symbol);
+  const symbol = symbolOverride ?? wsSymbol;
   const chartPanMode = useWorkspaceStore((s) => s.chartPanMode);
   const toggleChartPanMode = useWorkspaceStore((s) => s.toggleChartPanMode);
   const requestChartViewReset = useWorkspaceStore((s) => s.requestChartViewReset);
@@ -56,12 +61,14 @@ export function ChartContextMenu({
   const showNewsOnChart = useEconomicCalendarStore((s) => s.showOnChart);
   const toggleNewsOnChart = useEconomicCalendarStore((s) => s.toggleShowOnChart);
   const thisWeekEvents = useEconomicCalendarStore((s) => s.weeks.this.events);
+  const positionDisplayMode = useUiPrefsStore((s) => s.prefs.positionDisplayMode);
+  const showClosedTrades = useUiPrefsStore((s) => s.prefs.showClosedTradesOnChart);
+  const updateUiPrefs = useUiPrefsStore((s) => s.updatePrefs);
 
   const drawings = useDrawingStore((s) => s.drawings);
   const selectedId = useDrawingStore((s) => s.selectedId);
   const deleteDrawing = useDrawingStore((s) => s.deleteDrawing);
   const clearSymbol = useDrawingStore((s) => s.clearSymbol);
-  const openCreateAlert = useAlertStore((s) => s.openCreateAlert);
   const proposedGhost = useAgentStore((s) => s.proposedGhost);
   const openGhostModal = useAgentStore((s) => s.openGhostModal);
   const setProposedGhost = useAgentStore((s) => s.setProposedGhost);
@@ -113,7 +120,7 @@ export function ChartContextMenu({
 
   const left = Math.max(PAD, Math.min(menu.x, Math.max(PAD, boundsWidth - MENU_W - PAD)));
   const top = Math.max(PAD, Math.min(menu.y, Math.max(PAD, boundsHeight - MENU_EST_H - PAD)));
-  const priceText = menu.price !== null && menu.price > 0 ? formatPrice(menu.price, spec.precision) : null;
+  const hasPrice = menu.price !== null && menu.price > 0;
 
   const run = (fn: () => void) => { fn(); onClose(); };
 
@@ -131,30 +138,26 @@ export function ChartContextMenu({
       onContextMenu={(e) => e.preventDefault()}
       className="pointer-events-auto absolute z-50 overflow-hidden rounded-[6px] border border-line bg-elevated/96 py-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.92)] backdrop-blur-md select-none"
     >
-      {priceText && (
+      {hasPrice && (
         <>
-          <MenuRow
-            icon={<Copy className="h-3.5 w-3.5" />}
-            label={`Copy price ${priceText}`}
-            onClick={() => run(() => { void navigator.clipboard?.writeText(priceText).catch(() => {}); })}
-          />
-          <MenuRow
-            icon={<AlarmClockPlus className="h-3.5 w-3.5 text-[#e5b84b]" />}
-            label={`Add alert on ${symbol} at ${priceText}…`}
-            shortcut="Alt+A"
-            onClick={() => run(() => {
-              const live = tickBus.getLatest(symbol)?.bid ?? null;
-              openCreateAlert(symbol, menu.price!, spec.precision, live);
-            })}
-          />
+          <ChartContextPriceActions symbol={symbol} price={menu.price!} spec={spec} onRun={run} />
           <MenuSep />
         </>
       )}
 
-      <MenuRow icon={<RotateCcw className="h-3.5 w-3.5" />} label="Reset / Fit Chart View" shortcut="Ctrl+⇧R" onClick={() => run(requestChartViewReset)} />
-      <MenuRow icon={<Move className="h-3.5 w-3.5" />} label="Free Pan (2D)" shortcut="Ctrl+⇧F" checked={chartPanMode === 'free'} onClick={() => run(toggleChartPanMode)} />
+      <MenuRow icon={<RotateCcw className="h-3.5 w-3.5" />} label="Reset / Fit Chart View" shortcut="Ctrl+⇧R" onClick={() => run(() => { requestChartViewReset(); toast.info('Chart view fitted', symbol, { dedupeKey: 'chart-view' }); })} />
+      <MenuRow icon={<Move className="h-3.5 w-3.5" />} label="Free Pan (2D)" shortcut="Ctrl+⇧F" checked={chartPanMode === 'free'} onClick={() => run(() => { toggleChartPanMode(); toast.info(chartPanMode === 'free' ? 'Fixed Pan restored' : 'Free Pan (2D) enabled', undefined, { dedupeKey: 'pan-mode' }); })} />
       <MenuSep />
-      <MenuRow icon={<CalendarClock className="h-3.5 w-3.5" />} label="Economic News Pins" dot={hasTodayHighNews} checked={showNewsOnChart} onClick={() => run(toggleNewsOnChart)} />
+      <MenuRow icon={<CalendarClock className="h-3.5 w-3.5" />} label="Economic News Pins" dot={hasTodayHighNews} checked={showNewsOnChart} onClick={() => run(() => { toggleNewsOnChart(); toast.info(showNewsOnChart ? 'News pins hidden' : 'News pins shown', undefined, { dedupeKey: 'news-pins' }); })} />
+      <MenuRow icon={<History className="h-3.5 w-3.5" />} label="Closed Trade Plots" checked={showClosedTrades} onClick={() => run(() => { updateUiPrefs({ showClosedTradesOnChart: !showClosedTrades }); toast.info(showClosedTrades ? 'Closed trade plots hidden' : 'Closed trade plots shown', undefined, { dedupeKey: 'closed-plots' }); })} />
+      <div className="flex items-center justify-between gap-2 px-2.5 py-[5px] text-[11.5px] text-ink-secondary">
+        <span className="flex items-center gap-2"><Layers className="h-3.5 w-3.5 opacity-80" /><span>Trade Pills</span></span>
+        <div className="inline-flex rounded-[4px] border border-line bg-surface-deep p-0.5">
+          {POSITION_DISPLAY_MODES.map((m) => (
+            <button key={m.id} type="button" onClick={() => run(() => { updateUiPrefs({ positionDisplayMode: m.id }); toast.info(`Trade pills · ${m.label}`, undefined, { dedupeKey: 'pill-mode' }); })} className={cn('rounded-[3px] px-1.5 py-0.5 text-[9.5px] font-medium cursor-pointer', positionDisplayMode === m.id ? 'bg-elevated text-ink' : 'text-ink-muted hover:text-ink-secondary')}>{m.shortLabel}</button>
+          ))}
+        </div>
+      </div>
       <MenuSep />
       {selectedDrawing && (
         <MenuRow icon={<Settings className="h-3.5 w-3.5" />} label="Drawing Settings…" onClick={() => run(() => useFibTemplatesStore.getState().openSettings(selectedDrawing.id))} />
@@ -168,17 +171,17 @@ export function ChartContextMenu({
             const q = rep.status === 'active' ? getReplaySimulatedQuote() : (tickBus.getLatest(selectedDrawing.symbol) ?? null);
             const acctEq = rep.status === 'active' ? rep.paper.equity : isLivePaperModeActive() ? usePaperTradingStore.getState().account.balance : (ws.equity ?? ws.balance);
             const plan = buildPositionTicketPreset({ drawing: selectedDrawing, spec, liveQuote: q, accountEquity: acctEq, maxLots: ws.riskGuards.maxLots, fallbackLots: loadTicketLots() });
-            if (plan) ws.loadTicketPreset(plan.preset);
+            if (plan) { ws.loadTicketPreset(plan.preset); toast.info('Setup loaded into Execution', symbol, { icon: 'order' }); }
           })}
         />
       )}
       {selectedDrawing && !selectedDrawing.locked && !drawingsLocked && (
-        <MenuRow icon={<Trash2 className="h-3.5 w-3.5" />} label="Delete Selected Drawing" shortcut="Del" danger onClick={() => run(() => deleteDrawing(selectedDrawing.id))} />
+        <MenuRow icon={<Trash2 className="h-3.5 w-3.5" />} label="Delete Selected Drawing" shortcut="Del" danger onClick={() => run(() => { deleteDrawing(selectedDrawing.id); toast.info('Drawing removed', undefined, { icon: 'trash' }); })} />
       )}
       <MenuRow
         icon={<Trash2 className="h-3.5 w-3.5" />}
         label={unlockedCount > 0 ? `Remove All Drawings (${unlockedCount})` : lockedCount > 0 ? `No Unlocked Drawings (${lockedCount} locked)` : 'Remove All Drawings'}
-        shortcut="Ctrl+⇧X" danger={unlockedCount > 0} disabled={unlockedCount === 0} onClick={() => run(() => clearSymbol(symbol))}
+        shortcut="Ctrl+⇧X" danger={unlockedCount > 0} disabled={unlockedCount === 0} onClick={() => run(() => { clearSymbol(symbol); toast.info(`Removed ${unlockedCount} drawing${unlockedCount === 1 ? '' : 's'}`, symbol, { icon: 'trash' }); })}
       />
       {hasGhostOnSymbol && (
         <>
@@ -205,26 +208,16 @@ export function ChartContextMenu({
 
 function MenuSep() { return <div role="separator" className="my-1 h-px bg-active" />; }
 
-function MenuRow({
-  icon, label, shortcut, checked, dot, danger, disabled, onClick,
-}: {
+function MenuRow({ icon, label, shortcut, checked, dot, danger, disabled, onClick }: {
   icon: React.ReactNode; label: string; shortcut?: string;
-  checked?: boolean; dot?: boolean; danger?: boolean; disabled?: boolean;
-  onClick: () => void;
+  checked?: boolean; dot?: boolean; danger?: boolean; disabled?: boolean; onClick: () => void;
 }) {
   return (
     <button
-      type="button"
-      role="menuitem"
-      disabled={disabled}
-      onClick={onClick}
+      type="button" role="menuitem" disabled={disabled} onClick={onClick}
       className={cn(
         'flex w-full items-center justify-between gap-2 px-2.5 py-[6px] text-left text-[11.5px] transition-colors',
-        disabled
-          ? 'text-ink-muted/50 cursor-default'
-          : danger
-            ? 'text-bear-bright hover:bg-bear/14 cursor-pointer'
-            : 'text-ink-secondary hover:bg-hover hover:text-ink cursor-pointer',
+        disabled ? 'text-ink-muted/50 cursor-default' : danger ? 'text-bear-bright hover:bg-bear/14 cursor-pointer' : 'text-ink-secondary hover:bg-hover hover:text-ink cursor-pointer',
       )}
     >
       <span className="flex min-w-0 items-center gap-2">
@@ -234,9 +227,7 @@ function MenuRow({
       </span>
       <span className="flex shrink-0 items-center gap-1.5">
         {shortcut && <span className="font-num text-[9.5px] text-ink-muted">{formatShortcut(shortcut)}</span>}
-        {checked !== undefined && (
-          <Check className={cn('h-3.5 w-3.5', checked ? 'text-white opacity-100' : 'opacity-0')} />
-        )}
+        {checked !== undefined && <Check className={cn('h-3.5 w-3.5', checked ? 'text-white opacity-100' : 'opacity-0')} />}
       </span>
     </button>
   );

@@ -13,7 +13,8 @@ import {
 } from '@/lib/paper/live-paper-broker';
 import { checkRiskGuards, formatSignedMoney } from '@/lib/risk/risk-utils';
 import { useDataSourceStore } from './data-source-state';
-import { checkDailyDdLockoutGuard } from './dd-lockout-state';
+import { checkDailyDdLockoutGuard, useDdLockoutStore } from './dd-lockout-state';
+import { checkPropShieldOrderGuard } from './prop-shield-state';
 import { useReplayStore } from './replay-state';
 import { checkPreTradeChecklistGuard, resetChecklistAfterOrder } from './trade-checklist-state';
 import { computeTodayRealizedPnl, utcIsoTimestamp } from './workspace-actions-utils';
@@ -75,6 +76,7 @@ interface PaperTradingStore {
   closePosition: (id: string, markPrice?: number, fraction?: number) => void;
   cancelPendingOrder: (id: string) => void;
   processTick: (tick: Quote) => void;
+  applyAccountBatch: (account: LivePaperAccount, notice: string | null) => void;
   resetAccount: (initialCapital?: number) => void;
   clearMessages: () => void;
 }
@@ -96,10 +98,11 @@ export const usePaperTradingStore = create<PaperTradingStore>((set, get) => ({
     const floating = computePaperFloatingPnl(s.account.positions, (sym) => tickBus.getLatest(sym), getSymbolSpec);
     const liveEq = s.account.balance + floating;
     const ddCheck = checkDailyDdLockoutGuard(
-      s.account.balance, liveEq, s.realizedDayPnl, s.account.positions, ws.riskGuards.maxDailyDrawdownPct,
+      s.account.balance, liveEq, s.realizedDayPnl, s.account.positions, ws.riskGuards.maxDailyDrawdownPct, 'paper',
     );
     const effectiveDdPct = ddCheck.overridden ? 0 : ddCheck.ddPct;
-    const blocked = ddCheck.reason ?? checkPreTradeChecklistGuard() ?? checkRiskGuards(params.lots, spread, effectiveDdPct, ws.riskGuards);
+    const shieldBlocked = checkPropShieldOrderGuard({ symbol: params.symbol, history: s.account.history, isPaper: true }).blockedReason;
+    const blocked = ddCheck.reason ?? shieldBlocked ?? checkPreTradeChecklistGuard() ?? checkRiskGuards(params.lots, spread, effectiveDdPct, ws.riskGuards);
     if (blocked) {
       set({ error: blocked, notice: null });
       ws.appendBridgeLog('WARN', `Paper risk guard blocked order: ${blocked}`);
@@ -202,10 +205,21 @@ export const usePaperTradingStore = create<PaperTradingStore>((set, get) => ({
     }
   },
 
+  applyAccountBatch: (account, notice) => {
+    savePersistedPaperAccount(account);
+    set({
+      account,
+      realizedDayPnl: computeTodayRealizedPnl(account.history),
+      notice,
+      error: null,
+    });
+  },
+
   resetAccount: (initialCapital) => {
     const nextCap = initialCapital ?? get().account.initialCapital;
     const fresh = createLivePaperAccount(nextCap);
     savePersistedPaperAccount(fresh);
+    useDdLockoutStore.getState().resetDailyState('paper');
     set({ account: fresh, realizedDayPnl: 0, notice: `Paper account reset to $${fresh.initialCapital.toLocaleString()}`, error: null });
     useWorkspaceStore.getState().appendBridgeLog('INFO', `PAPER account reset ($${fresh.initialCapital.toLocaleString()})`);
   },

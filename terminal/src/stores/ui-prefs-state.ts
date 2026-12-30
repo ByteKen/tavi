@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { applyAppThemeDom, isValidAppThemeId } from '@/constants/app-themes';
+import { isValidPositionDisplayMode } from '@/lib/drawings/position-cluster-utils';
 import type { AppThemeId } from '@/constants/app-themes';
+import type { PositionDisplayMode } from '@/lib/drawings/position-cluster-utils';
 
 export type MotionPreset = 'relaxed' | 'snappy' | 'reduced';
 export type ZoomSpeed = 'gentle' | 'normal' | 'fast';
@@ -11,6 +13,9 @@ export interface UiPrefsConfig {
   zoomSpeed: ZoomSpeed;
   alertSounds: boolean;
   traderName: string;
+  positionDisplayMode: PositionDisplayMode;
+  showClosedTradesOnChart: boolean;
+  postTradeQuickTag: boolean;
 }
 
 export function sanitizeTraderName(raw: string): string {
@@ -36,6 +41,9 @@ export const DEFAULT_UI_PREFS: UiPrefsConfig = {
   zoomSpeed: 'normal',
   alertSounds: true,
   traderName: '',
+  positionDisplayMode: 'auto',
+  showClosedTradesOnChart: false,
+  postTradeQuickTag: true,
 };
 
 export function resolveMotionPhysics(
@@ -103,6 +111,15 @@ export function loadUiPrefs(): UiPrefsConfig {
       traderName: typeof parsed.traderName === 'string'
         ? sanitizeTraderName(parsed.traderName)
         : DEFAULT_UI_PREFS.traderName,
+      positionDisplayMode: isValidPositionDisplayMode(parsed.positionDisplayMode)
+        ? parsed.positionDisplayMode
+        : DEFAULT_UI_PREFS.positionDisplayMode,
+      showClosedTradesOnChart: typeof parsed.showClosedTradesOnChart === 'boolean'
+        ? parsed.showClosedTradesOnChart
+        : DEFAULT_UI_PREFS.showClosedTradesOnChart,
+      postTradeQuickTag: typeof parsed.postTradeQuickTag === 'boolean'
+        ? parsed.postTradeQuickTag
+        : DEFAULT_UI_PREFS.postTradeQuickTag,
     };
   } catch {
     return { ...DEFAULT_UI_PREFS };

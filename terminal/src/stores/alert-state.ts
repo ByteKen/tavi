@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { alertClient, writeLocalAlerts } from '@/lib/alerts/alert-client';
 import { defaultConditionForPrice, playAlertChime } from '@/lib/alerts/alert-utils';
+import { formatPrice } from '@/lib/risk/risk-utils';
+import { toast } from '@/stores/toast-state';
 import type { AlertCondition, AlertTriggerLog, AlertsSnapshot, PriceAlert } from '@/lib/alerts/alert.types';
 import type { SymbolCode } from '@/lib/market/market.types';
 
@@ -95,18 +97,24 @@ export const useAlertStore = create<AlertState>((set, get) => ({
   togglePanel: () => set((s) => ({ panelOpen: !s.panelOpen, unreadCount: !s.panelOpen ? 0 : s.unreadCount })),
 
   saveAlert: async (alert) => {
+    const isEdit = get().alerts.some((a) => a.id === alert.id);
     const snap = await alertClient.upsert(alert);
     set({ alerts: snap.alerts, logs: snap.logs, modal: null });
+    toast.success(isEdit ? 'Alert updated' : 'Alert created', `${alert.symbol} @ ${formatPrice(alert.targetPrice, alert.precision)}`, { icon: 'alert' });
   },
 
   deleteAlert: async (id) => {
+    const existing = get().alerts.find((a) => a.id === id);
     const snap = await alertClient.remove(id);
     set({ alerts: snap.alerts, logs: snap.logs });
+    toast.info('Alert deleted', existing ? `${existing.symbol} @ ${formatPrice(existing.targetPrice, existing.precision)}` : undefined, { icon: 'trash' });
   },
 
   toggleAlert: async (id, enabled) => {
+    const existing = get().alerts.find((a) => a.id === id);
     const snap = await alertClient.toggle(id, enabled);
     set({ alerts: snap.alerts, logs: snap.logs });
+    toast.info(enabled ? 'Alert enabled' : 'Alert paused', existing?.symbol, { dedupeKey: `alert-toggle-${id}`, icon: 'alert' });
   },
 
   clearLogs: async () => {

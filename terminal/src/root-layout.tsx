@@ -1,25 +1,33 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { AnimatePresence, MotionConfig } from 'motion/react';
 import { GhostProposalModal } from '@/components/features/agent/ghost-proposal-modal';
 import { AlertModal } from '@/components/features/alerts/alert-modal';
 import { AlertToastStack } from '@/components/features/alerts/alert-toast-stack';
 import { HistoryCalendarModal } from '@/components/features/blotter/history-calendar-modal';
 import { NewsCalendarModal } from '@/components/features/blotter/news-calendar-modal';
 import { JournalModal } from '@/components/features/journal/journal-modal';
+import { PostTradeQuickTagCard } from '@/components/features/journal/post-trade-quick-tag-card';
 import { ScriptEditorModal } from '@/components/features/script/script-editor-modal';
 import { SettingsModal } from '@/components/features/settings/settings-modal';
 import { BootSplashOverlay } from '@/components/features/terminal/boot-splash-overlay';
 import { CommandPaletteModal } from '@/components/features/terminal/command-palette-modal';
 import { ConnectMt5Modal } from '@/components/features/terminal/connect-mt5-modal';
 import { IndicatorsModal } from '@/components/features/terminal/indicators-modal';
+import { PopoutDockOverlay } from '@/components/features/terminal/popout-dock-overlay';
 import { TerminalScreen } from '@/components/features/terminal/terminal-screen';
 import { UpdateChangelogModal } from '@/components/features/terminal/update-changelog-modal';
+import { AppToastStack } from '@/components/shared/app-toast-stack';
+import { AppTooltipLayer } from '@/components/shared/app-tooltip-layer';
 import { EditableContextMenu } from '@/components/shared/editable-context-menu';
 import { useAgentBridge } from '@/hooks/use-agent-bridge';
 import { useAlertEngine } from '@/hooks/use-alert-engine';
+import { useAppToastBridge } from '@/hooks/use-app-toast-bridge';
 import { useChatWatchEngine } from '@/hooks/use-chat-watch-engine';
 import { useMarketStream } from '@/hooks/use-market-stream';
+import { usePostTradeQuickTag } from '@/hooks/use-post-trade-quick-tag';
+import { useWindowSyncBridge } from '@/hooks/use-window-sync-bridge';
 import { isTauriRuntime, mt5Client } from '@/lib/bridge/mt5-client';
+import { isWindowsDesktop } from '@/lib/platform';
 import { saveWorkspacePrefs } from '@/lib/persistence/chart-state-storage';
 import { loadCloseToTray } from '@/lib/persistence/mt5-accounts-storage';
 import {
@@ -33,6 +41,7 @@ import {
 import { workspaceStorage } from '@/lib/persistence/workspace-storage';
 import { applyAppThemeDom } from '@/constants/app-themes';
 import { useDrawingStore } from '@/stores/drawing-state';
+import { toast } from '@/stores/toast-state';
 import { applyMotionPresetDom, useUiPrefsStore } from '@/stores/ui-prefs-state';
 import { useUpdateStore } from '@/stores/update-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
@@ -47,7 +56,6 @@ export function RootLayout() {
   const timeframe = useWorkspaceStore((s) => s.timeframe);
   const appTheme = useUiPrefsStore((s) => s.prefs.appTheme);
   const motionPreset = useUiPrefsStore((s) => s.prefs.motionPreset);
-  const [scaleToast, setScaleToast] = useState<string | null>(null);
   const [editableMenu, setEditableMenu] = useState<EditableContextMenuState | null>(null);
 
   useEffect(() => { applyAppThemeDom(appTheme); }, [appTheme]);
@@ -57,16 +65,16 @@ export function RootLayout() {
   useAgentBridge(symbol, timeframe);
   useAlertEngine();
   useChatWatchEngine();
+  useAppToastBridge();
+  usePostTradeQuickTag();
+  useWindowSyncBridge({ role: 'main' });
 
   useEffect(() => {
-    let toastTimer: number | null = null;
     const saved = loadUiScale();
     if (saved !== UI_SCALE_DEFAULT) applyUiScale(saved, 'boot');
     const unsubScale = subscribeUiScale((next, source) => {
       if (source !== 'user') return;
-      setScaleToast(formatUiScalePct(next));
-      if (toastTimer !== null) window.clearTimeout(toastTimer);
-      toastTimer = window.setTimeout(() => { setScaleToast(null); toastTimer = null; }, 1200);
+      toast.info(`UI Scale · ${formatUiScalePct(next)}`, undefined, { dedupeKey: 'ui-scale', icon: 'scale', durationMs: 1400 });
     });
     const onZoomKey = (e: KeyboardEvent) => {
       if (!isTauriRuntime() || !(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -80,14 +88,19 @@ export function RootLayout() {
     };
     const onContextMenu = (e: MouseEvent) => {
       if (e.defaultPrevented) return;
-      e.preventDefault();
       const editable = resolveEditableContextTarget(e.target);
+      // WKWebView (macOS) & WebKitGTK (Linux) block `navigator.clipboard.readText()` under `tauri://`,
+      // so preserve the native dark-mode editable menu on Unix while hiding browser menus elsewhere.
+      if (editable && !isWindowsDesktop()) {
+        setEditableMenu(null);
+        return;
+      }
+      e.preventDefault();
       setEditableMenu(editable ? { x: e.clientX, y: e.clientY, target: editable } : null);
     };
     window.addEventListener('keydown', onZoomKey);
     window.addEventListener('contextmenu', onContextMenu);
     return () => {
-      if (toastTimer !== null) window.clearTimeout(toastTimer);
       unsubScale();
       window.removeEventListener('keydown', onZoomKey);
       window.removeEventListener('contextmenu', onContextMenu);
@@ -155,7 +168,11 @@ export function RootLayout() {
         <AlertModal />
         <GhostProposalModal />
         <AlertToastStack />
+        <PostTradeQuickTagCard />
+        <AppToastStack />
+        <AppTooltipLayer />
         <UpdateChangelogModal />
+        <PopoutDockOverlay />
         <BootSplashOverlay />
 
         <AnimatePresence>
@@ -164,20 +181,6 @@ export function RootLayout() {
               menu={editableMenu}
               onClose={() => setEditableMenu(null)}
             />
-          )}
-        </AnimatePresence>
-
-        <AnimatePresence>
-          {scaleToast && (
-            <motion.div
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 6 }}
-              transition={{ duration: 0.14 }}
-              className="pointer-events-none fixed bottom-10 right-4 z-[70] rounded-[5px] border border-line-focus bg-black/95 px-3 py-1.5 font-num text-[11px] font-medium text-ink shadow-xl"
-            >
-              UI Scale · {scaleToast}
-            </motion.div>
           )}
         </AnimatePresence>
       </div>

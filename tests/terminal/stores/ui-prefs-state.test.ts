@@ -36,7 +36,7 @@ describe('ui-prefs-state', () => {
     expect(useUiPrefsStore.getState().prefs).toEqual(DEFAULT_UI_PREFS);
 
     useUiPrefsStore.getState().updatePrefs({
-      appTheme: 'light', motionPreset: 'reduced', zoomSpeed: 'fast', alertSounds: false, traderName: '  Alex  ',
+      appTheme: 'light', motionPreset: 'reduced', zoomSpeed: 'fast', alertSounds: false, traderName: '  Alex  ', positionDisplayMode: 'net', showClosedTradesOnChart: true, postTradeQuickTag: false,
     });
     expect(useUiPrefsStore.getState().prefs).toEqual({
       appTheme: 'light',
@@ -44,6 +44,9 @@ describe('ui-prefs-state', () => {
       zoomSpeed: 'fast',
       alertSounds: false,
       traderName: 'Alex',
+      positionDisplayMode: 'net',
+      showClosedTradesOnChart: true,
+      postTradeQuickTag: false,
     });
 
     useUiPrefsStore.getState().resetPrefs();

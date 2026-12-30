@@ -149,8 +149,8 @@ export function AboutTabView() {
         <div className="divide-y divide-line-muted text-[11px]">
           <InfoRow label="Application Version" value={`v${appVersion}`} mono />
           <InfoRow label="Desktop Runtime" value={tauriVersion ? `Tauri v${tauriVersion} · Rust Core` : 'Web Preview'} mono />
-          <InfoRow label="Platform" value={`${platformLabel()} · Windows / macOS / Linux`} mono />
-          <InfoRow label="MT5 Bridge EA" value={`TaviBridge v${eaVersion ?? bundledEaVersion ?? '1.49'}`} mono />
+          <InfoRow label="Platform" value={`${platformLabel()}`} mono />
+          <InfoRow label="MT5 Bridge EA" value={`TaviBridge v${eaVersion ?? bundledEaVersion ?? '1.51'}`} mono />
           <InfoRow label="Context Engine" value="tavi.market_context.v2 (deterministic)" mono />
           <InfoRow label="License" value="GPL-3.0-only (see LICENSE & NOTICE)" mono />
           <div className="flex items-center justify-between gap-3 px-3.5 py-2">

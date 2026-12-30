@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Plus, Star, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useDismissOnOutsideClick } from '@/hooks/use-dismiss-on-outside-click';
 import { formatTimeframeLong, TIMEFRAME_CATALOG } from '@/lib/market/timeframe-utils';
 import { cn } from '@/lib/utils';
 import { useTimeframePrefsStore } from '@/stores/timeframe-prefs-state';
@@ -37,14 +38,8 @@ export function TimeframePickerView({ timeframe, onSelect }: TimeframePickerView
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => { if (!wrapRef.current?.contains(e.target as Node)) setOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
-    window.addEventListener('mousedown', onDown, true);
-    window.addEventListener('keydown', onKey);
-    return () => { window.removeEventListener('mousedown', onDown, true); window.removeEventListener('keydown', onKey); };
-  }, [open]);
+  const close = useCallback(() => setOpen(false), []);
+  useDismissOnOutsideClick(open, wrapRef, close, 'mousedown');
 
   const activeIsFavorite = favorites.includes(timeframe);
   const toggleGroup = (id: string) => setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));

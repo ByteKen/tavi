@@ -1,6 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { ClipboardPaste, Copy, Eraser, Scissors, TextSelect } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useDismissOnOutsideClick } from '@/hooks/use-dismiss-on-outside-click';
+import { formatShortcut } from '@/lib/platform';
 import { cn } from '@/lib/utils';
 
 export type EditableElement = HTMLInputElement | HTMLTextAreaElement;
@@ -37,21 +39,7 @@ export function EditableContextMenu({ menu, onClose }: EditableContextMenuProps)
   const ref = useRef<HTMLDivElement>(null);
   const el = menu.target;
 
-  useEffect(() => {
-    const onDown = (e: PointerEvent) => {
-      if (ref.current?.contains(e.target as Node)) return;
-      onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [onClose]);
+  useDismissOnOutsideClick(true, ref, onClose, 'pointerdown');
 
   const start = el.selectionStart ?? el.value.length;
   const end = el.selectionEnd ?? start;
@@ -87,6 +75,7 @@ export function EditableContextMenu({ menu, onClose }: EditableContextMenuProps)
       applyControlledEdit(el, next, curStart + text.length);
     } catch {
       el.focus();
+      try { document.execCommand('paste'); } catch { /* ignore when blocked */ }
     }
   };
 
@@ -122,21 +111,21 @@ export function EditableContextMenu({ menu, onClose }: EditableContextMenuProps)
       <MenuRow
         icon={<Scissors className="h-3.5 w-3.5" />}
         label="Cut"
-        shortcut="Ctrl+X"
+        shortcut={formatShortcut('Ctrl+X')}
         disabled={!hasSelection || !canEdit}
         onClick={handleCut}
       />
       <MenuRow
         icon={<Copy className="h-3.5 w-3.5" />}
         label="Copy"
-        shortcut="Ctrl+C"
+        shortcut={formatShortcut('Ctrl+C')}
         disabled={!hasSelection}
         onClick={handleCopy}
       />
       <MenuRow
         icon={<ClipboardPaste className="h-3.5 w-3.5" />}
         label="Paste"
-        shortcut="Ctrl+V"
+        shortcut={formatShortcut('Ctrl+V')}
         disabled={!canEdit}
         onClick={() => void handlePaste()}
       />
@@ -144,7 +133,7 @@ export function EditableContextMenu({ menu, onClose }: EditableContextMenuProps)
       <MenuRow
         icon={<TextSelect className="h-3.5 w-3.5" />}
         label="Select all"
-        shortcut="Ctrl+A"
+        shortcut={formatShortcut('Ctrl+A')}
         disabled={!hasValue}
         onClick={handleSelectAll}
       />

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Minus, Square, X } from 'lucide-react';
 import { isTauriRuntime } from '@/lib/bridge/mt5-client';
-import { isMacDesktop } from '@/lib/platform';
+import { isMacDesktop, isSecondaryClick } from '@/lib/platform';
 
 const INTERACTIVE_SELECTOR = 'button, a, input, select, textarea, canvas, [role="button"], [data-no-drag="true"]';
 
@@ -14,27 +15,25 @@ export async function setNativeWindowMode(mode: NativeWindowMode): Promise<void>
 }
 
 export function handleSplashDragMouseDown(event: React.MouseEvent<HTMLElement>): void {
-  if (!isTauriRuntime() || event.button !== 0) return;
-  const target = event.target as HTMLElement | null;
+  if (!isTauriRuntime() || event.button !== 0 || isSecondaryClick(event)) return;
+  const target = event.target as Element | null;
   if (target?.closest(INTERACTIVE_SELECTOR)) return;
-  void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
-    void getCurrentWindow().startDragging();
-  });
+  event.preventDefault();
+  void getCurrentWindow().startDragging().catch(() => {});
 }
 
 export function handleTitlebarMouseDown(event: React.MouseEvent<HTMLElement>): void {
-  if (!isTauriRuntime() || event.button !== 0) return;
-  const target = event.target as HTMLElement | null;
+  if (!isTauriRuntime() || event.button !== 0 || isSecondaryClick(event)) return;
+  const target = event.target as Element | null;
   if (target?.closest(INTERACTIVE_SELECTOR)) return;
 
-  void import('@tauri-apps/api/window').then(({ getCurrentWindow }) => {
-    const win = getCurrentWindow();
-    if (event.detail === 2) {
-      void win.toggleMaximize();
-    } else {
-      void win.startDragging();
-    }
-  });
+  event.preventDefault();
+  const win = getCurrentWindow();
+  if (event.detail === 2) {
+    void win.toggleMaximize().catch(() => {});
+  } else {
+    void win.startDragging().catch(() => {});
+  }
 }
 
 export function WindowControls() {

@@ -9,6 +9,7 @@ import {
   Settings,
   Sparkles,
 } from 'lucide-react';
+import { formatShortcut } from '@/lib/platform';
 import { cn } from '@/lib/utils';
 import { useChatStore } from '@/stores/chat-state';
 import { useEconomicCalendarStore } from '@/stores/economic-calendar-state';
@@ -194,7 +195,7 @@ function RightRailButton({ label, shortcut, active, badge, dot, onClick, childre
 
       <span className="pointer-events-none absolute right-[46px] z-50 hidden items-center gap-2 rounded-[6px] border border-line/90 bg-elevated/95 px-2.5 py-1 text-[11.5px] font-medium text-ink shadow-[0_10px_28px_rgba(0,0,0,0.65)] whitespace-nowrap group-hover/btn:flex group-focus-visible/btn:flex">
         <span>{label}</span>
-        {shortcut && <span className="font-num text-[10.5px] text-ink-muted">{shortcut}</span>}
+        {shortcut && <span className="font-num text-[10.5px] text-ink-muted">{formatShortcut(shortcut)}</span>}
       </span>
     </button>
   );

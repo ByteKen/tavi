@@ -6,6 +6,7 @@ import { ALL_TOOL_ITEMS, TOOL_RAIL_GROUPS } from '@/constants/drawing-tools';
 import { cn } from '@/lib/utils';
 import { useDrawingPrefsStore } from '@/stores/drawing-prefs-state';
 import { useDrawingStore } from '@/stores/drawing-state';
+import { toast } from '@/stores/toast-state';
 import { useWorkspaceStore } from '@/stores/workspace-state';
 import { EmojiPickerPopover } from './emoji-picker-popover';
 import { RailIconBtn, RailToolSlot, RailTooltip } from './rail-slot-buttons';
@@ -138,22 +139,22 @@ export function DrawingRailView() {
 
         <span className="my-1.5 h-px w-6 bg-line" />
 
-        <RailIconBtn active={magnetSnap} label={magnetSnap ? 'Magnet Mode: ON' : 'Magnet Mode: OFF'} shortcut="Hold Shift" onClick={toggleMagnet}>
+        <RailIconBtn active={magnetSnap} label={magnetSnap ? 'Magnet Mode: ON' : 'Magnet Mode: OFF'} shortcut="Hold Shift" onClick={() => { toggleMagnet(); toast.info(magnetSnap ? 'Magnet Mode: OFF' : 'Magnet Mode: ON', undefined, { dedupeKey: 'magnet' }); }}>
           <Magnet className="h-[17px] w-[17px] stroke-[1.55]" />
         </RailIconBtn>
-        <RailIconBtn active={stayInDrawingMode} label={stayInDrawingMode ? 'Stay in Drawing Mode: ON' : 'Stay in Drawing Mode: OFF'} onClick={toggleStayInDrawingMode}>
+        <RailIconBtn active={stayInDrawingMode} label={stayInDrawingMode ? 'Stay in Drawing Mode: ON' : 'Stay in Drawing Mode: OFF'} onClick={() => { toggleStayInDrawingMode(); toast.info(stayInDrawingMode ? 'Stay in Drawing: OFF' : 'Stay in Drawing: ON', undefined, { dedupeKey: 'stay-draw' }); }}>
           <StayInDrawingIcon className="h-[19px] w-[19px]" />
         </RailIconBtn>
-        <RailIconBtn active={drawingsLocked} label={drawingsLocked ? 'Unlock All Drawings' : 'Lock All Drawings'} onClick={toggleDrawingsLocked}>
+        <RailIconBtn active={drawingsLocked} label={drawingsLocked ? 'Unlock All Drawings' : 'Lock All Drawings'} onClick={() => { toggleDrawingsLocked(); toast.info(drawingsLocked ? 'All drawings unlocked' : 'All drawings locked', undefined, { dedupeKey: 'draw-lock', icon: 'lock' }); }}>
           {drawingsLocked ? <Lock className="h-[16px] w-[16px]" /> : <Unlock className="h-[16px] w-[16px]" />}
         </RailIconBtn>
-        <RailIconBtn active={!drawingsVisible} label={drawingsVisible ? 'Hide All Drawings' : 'Show All Drawings'} onClick={toggleDrawingsVisible}>
+        <RailIconBtn active={!drawingsVisible} label={drawingsVisible ? 'Hide All Drawings' : 'Show All Drawings'} onClick={() => { toggleDrawingsVisible(); toast.info(drawingsVisible ? 'Drawings hidden' : 'Drawings visible', undefined, { dedupeKey: 'draw-vis' }); }}>
           {drawingsVisible ? <Eye className="h-[16px] w-[16px]" /> : <EyeOff className="h-[16px] w-[16px]" />}
         </RailIconBtn>
 
         <button
           type="button"
-          onClick={() => clearSymbol(symbol)}
+          onClick={() => { clearSymbol(symbol); toast.info(`Cleared unlocked ${symbol} drawings`, undefined, { icon: 'trash' }); }}
           aria-label={`Remove unlocked ${symbol} drawings`}
           className="group/btn relative flex h-[34px] w-[36px] items-center justify-center rounded-[6px] text-ink-muted transition-colors duration-150 hover:bg-bear/14 hover:text-bear-bright focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-line-focus cursor-pointer"
         >
