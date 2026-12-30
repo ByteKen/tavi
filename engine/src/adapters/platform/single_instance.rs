@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,6 +9,9 @@ const DEFAULT_ADDR: &str = "127.0.0.1:47419";
 const HELLO_PREFIX: &str = "TAVI-HELLO:";
 const IO_TIMEOUT: Duration = Duration::from_millis(1200);
 const PEER_IO_TIMEOUT: Duration = Duration::from_millis(300);
+const PEER_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
+const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+const REBIND_BACKOFF_MS: &[u64] = &[20, 40, 80, 120];
 const MAX_CMD_BYTES: u64 = 64;
 
 type ShowCallback = Box<dyn Fn() + Send + Sync>;
@@ -23,7 +26,6 @@ pub enum SingleInstanceOutcome {
 
 #[derive(Clone)]
 pub struct SingleInstanceHandle {
-    addr: SocketAddr,
     stopped: Arc<AtomicBool>,
     pending_show: Arc<AtomicBool>,
     on_show: Arc<Mutex<Option<ShowCallback>>>,
@@ -52,9 +54,7 @@ impl SingleInstanceHandle {
     /// Stops the single-instance acceptor, joins its thread, and frees `127.0.0.1:47419`
     /// synchronously so an in-app updater restart never races the exiting process.
     pub fn release(&self) {
-        if !self.stopped.swap(true, Ordering::SeqCst) {
-            let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
-        }
+        self.stopped.store(true, Ordering::SeqCst);
         if let Ok(mut slot) = self.worker.lock() {
             if let Some(join) = slot.take() {
                 let _ = join.join();
@@ -83,36 +83,50 @@ pub fn acquire_single_instance(start_hidden: bool) -> SingleInstanceOutcome {
     acquire_on(addr, start_hidden)
 }
 
-fn acquire_on(addr: SocketAddr, start_hidden: bool) -> SingleInstanceOutcome {
-    match TcpListener::bind(addr) {
-        Ok(listener) => {
-            let bound = listener.local_addr().unwrap_or(addr);
-            let stopped = Arc::new(AtomicBool::new(false));
-            let pending_show = Arc::new(AtomicBool::new(false));
-            let on_show: Arc<Mutex<Option<ShowCallback>>> = Arc::new(Mutex::new(None));
-            let (stop_bg, pend_bg, cb_bg) = (Arc::clone(&stopped), Arc::clone(&pending_show), Arc::clone(&on_show));
-            let join = std::thread::spawn(move || {
-                for stream in listener.incoming().flatten() {
-                    if stop_bg.load(Ordering::SeqCst) {
-                        break;
-                    }
+fn spawn_primary(listener: TcpListener) -> SingleInstanceOutcome {
+    let _ = listener.set_nonblocking(true);
+    let stopped = Arc::new(AtomicBool::new(false));
+    let pending_show = Arc::new(AtomicBool::new(false));
+    let on_show: Arc<Mutex<Option<ShowCallback>>> = Arc::new(Mutex::new(None));
+    let (stop_bg, pend_bg, cb_bg) = (Arc::clone(&stopped), Arc::clone(&pending_show), Arc::clone(&on_show));
+    let join = std::thread::spawn(move || {
+        while !stop_bg.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if stop_bg.load(Ordering::SeqCst) { break; }
+                    // macOS/BSD inherit O_NONBLOCK from the listener; restore blocking I/O for timeouts.
+                    let _ = stream.set_nonblocking(false);
                     handle_peer(stream, &cb_bg, &pend_bg);
                 }
-            });
-            SingleInstanceOutcome::Primary(SingleInstanceHandle {
-                addr: bound,
-                stopped,
-                pending_show,
-                on_show,
-                worker: Arc::new(Mutex::new(Some(join))),
-            })
-        }
-        Err(_) => {
-            if notify_existing(addr, !start_hidden) {
-                SingleInstanceOutcome::SecondaryNotified
-            } else {
-                SingleInstanceOutcome::Unavailable
+                Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(ACCEPT_POLL_INTERVAL),
+                Err(_) => {
+                    if stop_bg.load(Ordering::SeqCst) { break; }
+                    std::thread::sleep(ACCEPT_POLL_INTERVAL);
+                }
             }
+        }
+    });
+    SingleInstanceOutcome::Primary(SingleInstanceHandle {
+        stopped, pending_show, on_show, worker: Arc::new(Mutex::new(Some(join))),
+    })
+}
+
+fn acquire_on(addr: SocketAddr, start_hidden: bool) -> SingleInstanceOutcome {
+    match TcpListener::bind(addr) {
+        Ok(listener) => spawn_primary(listener),
+        Err(err) => {
+            if notify_existing(addr, !start_hidden) {
+                return SingleInstanceOutcome::SecondaryNotified;
+            }
+            if err.kind() == ErrorKind::AddrInUse {
+                for &delay_ms in REBIND_BACKOFF_MS {
+                    std::thread::sleep(Duration::from_millis(delay_ms));
+                    if let Ok(listener) = TcpListener::bind(addr) {
+                        return spawn_primary(listener);
+                    }
+                }
+            }
+            SingleInstanceOutcome::Unavailable
         }
     }
 }
@@ -143,6 +157,10 @@ fn handle_peer(mut stream: TcpStream, on_show: &Mutex<Option<ShowCallback>>, pen
     if cmd == "SHOW" || cmd == "PING" {
         let _ = stream.write_all(b"OK\n");
         let _ = stream.flush();
+        // Let the client initiate active close so TIME_WAIT stays on its ephemeral port (macOS XNU).
+        let _ = stream.set_read_timeout(Some(PEER_DRAIN_TIMEOUT));
+        let mut eof = [0u8; 1];
+        let _ = stream.read(&mut eof);
     }
 }
 
@@ -218,8 +236,12 @@ mod tests {
         assert!(matches!(acquire_on(addr, true), SingleInstanceOutcome::SecondaryNotified));
         assert_eq!(shown.load(Ordering::SeqCst), 2);
 
-        // Releasing joins the acceptor thread so the port is immediately free without sleep
+        // Releasing joins the acceptor thread so the port is cleanly re-acquirable across all OSes
         handle.release();
-        assert!(matches!(acquire_on(addr, false), SingleInstanceOutcome::Primary(_)));
+        let reacquired = match acquire_on(addr, false) {
+            SingleInstanceOutcome::Primary(h) => h,
+            _ => panic!("expected primary instance after release"),
+        };
+        reacquired.release();
     }
 }
