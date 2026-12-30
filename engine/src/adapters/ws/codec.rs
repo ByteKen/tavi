@@ -1,8 +1,5 @@
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncRead, AsyncReadExt};
-
-static WS_NONCE_SEQ: AtomicU64 = AtomicU64::new(1);
+use crate::adapters::platform::crypto_util::random_bytes;
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -138,17 +135,12 @@ pub fn encode_masked_ws_frame(opcode: u8, payload: &[u8], mask: [u8; 4]) -> Vec<
 }
 
 pub fn next_ws_mask() -> [u8; 4] {
-    let seq = WS_NONCE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(seq);
-    let mix = nanos.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(seq.rotate_left(17));
-    ((mix ^ (mix >> 32)) as u32).to_be_bytes()
+    let b = random_bytes(4).unwrap_or_else(|_| vec![0xA5, 0x5A, 0x3C, 0xC3]);
+    [b[0], b[1], b[2], b[3]]
 }
 
 pub fn generate_ws_client_key() -> String {
-    let mut raw = [0u8; 16];
-    for chunk in raw.chunks_exact_mut(4) {
-        chunk.copy_from_slice(&next_ws_mask());
-    }
+    let raw = random_bytes(16).unwrap_or_else(|_| vec![0x5A; 16]);
     base64_encode(&raw)
 }
 
@@ -172,10 +164,11 @@ pub async fn read_ws_frame<R: AsyncRead + Unpin>(reader: &mut R) -> std::io::Res
     } else if len == 127 {
         let mut ext = [0u8; 8];
         reader.read_exact(&mut ext).await?;
-        len = (u64::from_be_bytes(ext)).min(1_048_576) as usize;
-    }
-    if len > 1_048_576 {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "ws frame too large"));
+        let raw_len = u64::from_be_bytes(ext);
+        if raw_len > 1_048_576 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "ws frame too large"));
+        }
+        len = raw_len as usize;
     }
     let mut mask = [0u8; 4];
     if masked {

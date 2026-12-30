@@ -12,6 +12,7 @@ use crate::handlers::terminal_handler::AppState;
 const GITHUB_REPO: &str = "ByteKen/tavi";
 const UPDATER_PROGRESS_EVENT: &str = "tavi://update-progress";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 const PROGRESS_EMIT_INTERVAL: Duration = Duration::from_millis(80);
 
 #[derive(Default)]
@@ -51,9 +52,11 @@ pub fn release_tag_url(version: &str) -> String {
     format!("https://github.com/{GITHUB_REPO}/releases/tag/v{clean}")
 }
 
-pub fn in_app_update_capability(is_linux: bool, has_appimage_env: bool) -> (bool, Option<String>) {
+pub fn in_app_update_capability(is_linux: bool, has_appimage_env: bool, is_windows_portable: bool) -> (bool, Option<String>) {
     if is_linux && !has_appimage_env {
         (false, Some("In-app auto-updates are only supported for Linux AppImage builds. Download the updated .deb or .tar.gz package from GitHub Releases.".into()))
+    } else if is_windows_portable {
+        (false, Some("Portable Windows .zip builds do not support in-app updates. Download the updated portable .zip from GitHub Releases.".into()))
     } else {
         (true, None)
     }
@@ -61,7 +64,8 @@ pub fn in_app_update_capability(is_linux: bool, has_appimage_env: bool) -> (bool
 
 fn current_in_app_update_capability() -> (bool, Option<String>) {
     let has_appimage = std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty());
-    in_app_update_capability(cfg!(target_os = "linux"), has_appimage)
+    let is_win_portable = cfg!(target_os = "windows") && !cfg!(debug_assertions) && tauri::utils::platform::bundle_type().is_none();
+    in_app_update_capability(cfg!(target_os = "linux"), has_appimage, is_win_portable)
 }
 
 fn configured_pubkey(app: &AppHandle) -> String {
@@ -71,7 +75,7 @@ fn configured_pubkey(app: &AppHandle) -> String {
 }
 
 fn build_updater(app: &AppHandle) -> Result<tauri_plugin_updater::Updater, ApiError> {
-    app.updater_builder().timeout(CHECK_TIMEOUT).build()
+    app.updater_builder().timeout(DOWNLOAD_TIMEOUT).build()
         .map_err(|e| ApiError::new("UPDATER_INIT_ERR", format!("Updater init failed: {e}")))
 }
 
@@ -174,8 +178,8 @@ pub async fn install_app_update(
     let maybe_cached = pending.0.lock().await.take();
     let update = match maybe_cached {
         Some(u) => u,
-        None => build_updater(&app)?
-            .check().await
+        None => tokio::time::timeout(CHECK_TIMEOUT, build_updater(&app)?.check()).await
+            .map_err(|_| ApiError::new("UPDATER_TIMEOUT", "Update manifest check timed out."))?
             .map_err(|e| ApiError::new("UPDATER_CHECK_ERR", format!("Update check failed: {e}")))?
             .ok_or_else(|| ApiError::new("UPDATER_UP_TO_DATE", "No newer update is available."))?,
     };
@@ -203,16 +207,15 @@ pub async fn install_app_update(
     let final_len = bytes.len() as u64;
     emit_progress(&app, "installing", final_len, Some(final_len));
 
-    // Only stop managed MT5 once the update payload is fully downloaded and signature-verified.
+    // Stop managed MT5 and release single-instance lock BEFORE update.install() because Windows NSIS exits immediately.
     let supervisor = Arc::clone(&state.supervisor);
     let _ = tokio::task::spawn_blocking(move || supervisor.stop_if_managed()).await;
+    single_instance.release();
 
     update.install(&bytes)
         .map_err(|e| ApiError::new("UPDATER_INSTALL_ERR", format!("In-place update failed: {e}")))?;
 
     emit_progress(&app, "restarting", final_len, Some(final_len));
-    single_instance.release();
-    tokio::time::sleep(Duration::from_millis(80)).await;
     #[cfg(target_os = "macos")]
     if let Some(bundle) = find_macos_app_bundle() {
         if std::process::Command::new("/usr/bin/open").args(["-n", &bundle.to_string_lossy()]).spawn().is_ok() { app.exit(0); return Ok(()); }
@@ -236,9 +239,11 @@ mod tests {
         assert!(is_valid_updater_pubkey("dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk="));
         assert_eq!(release_tag_url("0.2.0"), "https://github.com/ByteKen/tavi/releases/tag/v0.2.0");
         assert_eq!(release_tag_url("v0.2.0"), "https://github.com/ByteKen/tavi/releases/tag/v0.2.0");
-        assert_eq!(in_app_update_capability(false, false), (true, None));
-        assert_eq!(in_app_update_capability(true, true), (true, None));
-        let (can_install, reason) = in_app_update_capability(true, false);
-        assert!(!can_install && reason.as_deref().unwrap_or("").contains("AppImage"));
+        assert_eq!(in_app_update_capability(false, false, false), (true, None));
+        assert_eq!(in_app_update_capability(true, true, false), (true, None));
+        let (can_lin, lin_reason) = in_app_update_capability(true, false, false);
+        assert!(!can_lin && lin_reason.as_deref().unwrap_or("").contains("AppImage"));
+        let (can_port, port_reason) = in_app_update_capability(false, false, true);
+        assert!(!can_port && port_reason.as_deref().unwrap_or("").contains("Portable"));
     }
 }

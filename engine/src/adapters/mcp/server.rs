@@ -186,17 +186,24 @@ async fn handle_http_conn(mut stream: TcpStream, deps: Arc<McpDeps>) {
 
 pub fn spawn_mcp_server(deps: Arc<McpDeps>) {
     tauri::async_runtime::spawn(async move {
-        let Ok(listener) = TcpListener::bind(DEFAULT_MCP_ADDR).await else {
+        let mut listener = None;
+        for delay_ms in [0_u64, 150, 300, 500, 800, 1200, 2000] {
+            if delay_ms > 0 { tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await; }
+            if let Ok(l) = TcpListener::bind(DEFAULT_MCP_ADDR).await { listener = Some(l); break; }
+        }
+        let Some(listener) = listener else {
             deps.hub.set_mcp_listening(false);
             deps.bridge.emit("tavi://bridge-log", json!({ "level": "WARN", "message": format!("MCP server failed to bind {DEFAULT_MCP_ADDR}") }));
             return;
         };
         deps.hub.set_mcp_listening(true);
         deps.bridge.emit("tavi://bridge-log", json!({ "level": "INFO", "message": format!("Read-only MCP server listening on http://{DEFAULT_MCP_ADDR}/mcp") }));
+        let sem = Arc::new(tokio::sync::Semaphore::new(64));
         loop {
             if let Ok((stream, _)) = listener.accept().await {
+                let Ok(permit) = Arc::clone(&sem).try_acquire_owned() else { drop(stream); continue; };
                 let d = Arc::clone(&deps);
-                tokio::spawn(async move { handle_http_conn(stream, d).await; });
+                tokio::spawn(async move { let _p = permit; handle_http_conn(stream, d).await; });
             }
         }
     });

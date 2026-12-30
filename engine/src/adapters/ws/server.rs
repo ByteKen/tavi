@@ -10,30 +10,36 @@ use crate::adapters::ws::codec::{compute_ws_accept_key, encode_ws_frame, read_ws
 use crate::domain::context_v2::ContextSchemaVersion;
 use crate::domain::structure::DEFAULT_WS_ADDR;
 
-async fn read_ws_handshake(stream: &mut TcpStream) -> Option<String> {
+async fn read_ws_handshake(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     let mut buf = Vec::with_capacity(1024);
     let mut tmp = [0u8; 1024];
     loop {
         let n = stream.read(&mut tmp).await.ok()?;
         if n == 0 { return None; }
         buf.extend_from_slice(&tmp[..n]);
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-            return Some(String::from_utf8_lossy(&buf).into_owned());
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let header = String::from_utf8_lossy(&buf[..pos + 4]).into_owned();
+            let leftover = buf[pos + 4..].to_vec();
+            return Some((header, leftover));
         }
         if buf.len() > 8192 { return None; }
     }
 }
 
+async fn write_timed<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, bytes: &[u8]) -> bool {
+    matches!(tokio::time::timeout(HTTP_IO_TIMEOUT, w.write_all(bytes)).await, Ok(Ok(())))
+}
+
 async fn handle_ws_client(mut stream: TcpStream, deps: Arc<McpDeps>) {
-    let Ok(Some(req)) = tokio::time::timeout(HTTP_IO_TIMEOUT, read_ws_handshake(&mut stream)).await else {
+    let Ok(Some((req, leftover))) = tokio::time::timeout(HTTP_IO_TIMEOUT, read_ws_handshake(&mut stream)).await else {
         return;
     };
     if !is_allowed_host(extract_http_header(&req, "host")) || !is_allowed_origin(extract_http_header(&req, "origin")) {
-        let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n").await;
+        let _ = write_timed(&mut stream, b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n").await;
         return;
     }
     let Some(client_key) = extract_http_header(&req, "sec-websocket-key").map(str::to_string) else {
-        let _ = stream.write_all(b"HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\n\r\n").await;
+        let _ = write_timed(&mut stream, b"HTTP/1.1 426 Upgrade Required\r\nConnection: close\r\n\r\n").await;
         return;
     };
 
@@ -41,18 +47,19 @@ async fn handle_ws_client(mut stream: TcpStream, deps: Arc<McpDeps>) {
     let handshake = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
     );
-    if stream.write_all(handshake.as_bytes()).await.is_err() {
+    if !write_timed(&mut stream, handshake.as_bytes()).await {
         return;
     }
 
     deps.hub.add_ws_client(1);
     let mut rx = deps.hub.subscribe_ws();
-    let (mut reader, mut writer) = stream.into_split();
+    let (raw_reader, mut writer) = stream.into_split();
+    let mut reader = std::io::Cursor::new(leftover).chain(raw_reader);
 
     // Push immediate initial context snapshot on connect
     let (initial, _) = build_warm_context_json(&deps, None, None, None, None).await;
     let welcome = json!({ "type": "context_snapshot", "data": initial }).to_string();
-    if writer.write_all(&encode_ws_frame(0x1, welcome.as_bytes())).await.is_err() {
+    if !write_timed(&mut writer, &encode_ws_frame(0x1, welcome.as_bytes())).await {
         deps.hub.add_ws_client(-1);
         return;
     }
@@ -62,7 +69,7 @@ async fn handle_ws_client(mut stream: TcpStream, deps: Arc<McpDeps>) {
     let push_task = tokio::spawn(async move {
         while let Ok(msg) = rx.recv().await {
             let mut w = w_push.lock().await;
-            if w.write_all(&encode_ws_frame(0x1, msg.as_bytes())).await.is_err() {
+            if !write_timed(&mut *w, &encode_ws_frame(0x1, msg.as_bytes())).await {
                 break;
             }
         }
@@ -72,12 +79,12 @@ async fn handle_ws_client(mut stream: TcpStream, deps: Arc<McpDeps>) {
         match frame {
             WsFrame::Close => {
                 let mut w = writer_shared.lock().await;
-                let _ = w.write_all(&encode_ws_frame(0x8, &[])).await;
+                let _ = write_timed(&mut *w, &encode_ws_frame(0x8, &[])).await;
                 break;
             }
             WsFrame::Ping(data) => {
                 let mut w = writer_shared.lock().await;
-                if w.write_all(&encode_ws_frame(0xA, &data)).await.is_err() { break; }
+                if !write_timed(&mut *w, &encode_ws_frame(0xA, &data)).await { break; }
             }
             WsFrame::Text(txt) => {
                 let Ok(cmd) = serde_json::from_str::<Value>(&txt) else { continue };
@@ -85,7 +92,7 @@ async fn handle_ws_client(mut stream: TcpStream, deps: Arc<McpDeps>) {
                     "ping" => {
                         let pong = json!({ "type": "pong", "seq": cmd.get("seq").cloned().unwrap_or(Value::Null) }).to_string();
                         let mut w = writer_shared.lock().await;
-                        if w.write_all(&encode_ws_frame(0x1, pong.as_bytes())).await.is_err() { break; }
+                        if !write_timed(&mut *w, &encode_ws_frame(0x1, pong.as_bytes())).await { break; }
                     }
                     "get_context" => {
                         let schema_ov = ContextSchemaVersion::parse_opt(
@@ -100,7 +107,7 @@ async fn handle_ws_client(mut stream: TcpStream, deps: Arc<McpDeps>) {
                         ).await;
                         let payload = json!({ "type": "context_snapshot", "data": snap }).to_string();
                         let mut w = writer_shared.lock().await;
-                        if w.write_all(&encode_ws_frame(0x1, payload.as_bytes())).await.is_err() { break; }
+                        if !write_timed(&mut *w, &encode_ws_frame(0x1, payload.as_bytes())).await { break; }
                     }
                     _ => {}
                 }
@@ -115,18 +122,25 @@ async fn handle_ws_client(mut stream: TcpStream, deps: Arc<McpDeps>) {
 
 pub fn spawn_ws_server(deps: Arc<McpDeps>) {
     tauri::async_runtime::spawn(async move {
-        let Ok(listener) = TcpListener::bind(DEFAULT_WS_ADDR).await else {
+        let mut listener = None;
+        for delay_ms in [0_u64, 150, 300, 500, 800, 1200, 2000] {
+            if delay_ms > 0 { tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await; }
+            if let Ok(l) = TcpListener::bind(DEFAULT_WS_ADDR).await { listener = Some(l); break; }
+        }
+        let Some(listener) = listener else {
             deps.hub.set_ws_listening(false);
             deps.bridge.emit("tavi://bridge-log", json!({ "level": "WARN", "message": format!("WebSocket stream failed to bind {DEFAULT_WS_ADDR}") }));
             return;
         };
         deps.hub.set_ws_listening(true);
         deps.bridge.emit("tavi://bridge-log", json!({ "level": "INFO", "message": format!("Agent WebSocket stream listening on ws://{DEFAULT_WS_ADDR}/context/v1") }));
+        let sem = Arc::new(tokio::sync::Semaphore::new(32));
         loop {
             if let Ok((stream, _)) = listener.accept().await {
+                let Ok(permit) = Arc::clone(&sem).try_acquire_owned() else { drop(stream); continue; };
                 let _ = stream.set_nodelay(true);
                 let d = Arc::clone(&deps);
-                tokio::spawn(async move { handle_ws_client(stream, d).await; });
+                tokio::spawn(async move { let _p = permit; handle_ws_client(stream, d).await; });
             }
         }
     });

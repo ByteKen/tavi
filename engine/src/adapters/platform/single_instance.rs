@@ -2,6 +2,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 const DEFAULT_ADDR: &str = "127.0.0.1:47419";
@@ -10,31 +11,54 @@ const IO_TIMEOUT: Duration = Duration::from_millis(1200);
 const PEER_IO_TIMEOUT: Duration = Duration::from_millis(300);
 const MAX_CMD_BYTES: u64 = 64;
 
+type ShowCallback = Box<dyn Fn() + Send + Sync>;
+
 pub enum SingleInstanceOutcome {
-    Primary(SingleInstanceGuard),
+    Primary(SingleInstanceHandle),
     /// Existing running Tavi instance was confirmed and signaled; caller should exit immediately.
     SecondaryNotified,
     /// Port was occupied by an unrelated process; allow startup without false exit.
     Unavailable,
 }
 
-pub struct SingleInstanceGuard {
-    listener: TcpListener,
-    addr: SocketAddr,
-}
-
 #[derive(Clone)]
 pub struct SingleInstanceHandle {
     addr: SocketAddr,
     stopped: Arc<AtomicBool>,
+    pending_show: Arc<AtomicBool>,
+    on_show: Arc<Mutex<Option<ShowCallback>>>,
+    worker: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
 impl SingleInstanceHandle {
-    /// Stops the single-instance acceptor and frees `127.0.0.1:47419` immediately so
-    /// an in-app updater restart does not collide with the exiting process.
+    /// Attaches the UI show handler after Tauri `setup` starts, replaying any `SHOW`
+    /// signal buffered during cold startup so rapid double-launches never get dropped.
+    pub fn attach_show_handler<F>(&self, cb: F)
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        if let Ok(mut slot) = self.on_show.lock() {
+            *slot = Some(Box::new(cb));
+        }
+        if self.pending_show.swap(false, Ordering::SeqCst) {
+            if let Ok(slot) = self.on_show.lock() {
+                if let Some(f) = slot.as_ref() {
+                    f();
+                }
+            }
+        }
+    }
+
+    /// Stops the single-instance acceptor, joins its thread, and frees `127.0.0.1:47419`
+    /// synchronously so an in-app updater restart never races the exiting process.
     pub fn release(&self) {
         if !self.stopped.swap(true, Ordering::SeqCst) {
             let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(200));
+        }
+        if let Ok(mut slot) = self.worker.lock() {
+            if let Some(join) = slot.take() {
+                let _ = join.join();
+            }
         }
     }
 }
@@ -52,30 +76,8 @@ impl SingleInstanceState {
     }
 }
 
-impl SingleInstanceGuard {
-    /// Spawns a lightweight background acceptor that invokes `on_show` whenever another Tavi
-    /// launch requests the running instance to reveal and focus its window.
-    pub fn spawn_listener<F>(self, on_show: F) -> SingleInstanceHandle
-    where
-        F: Fn() + Send + Sync + 'static,
-    {
-        let stopped = Arc::new(AtomicBool::new(false));
-        let stop_bg = Arc::clone(&stopped);
-        let addr = self.addr;
-        std::thread::spawn(move || {
-            for stream in self.listener.incoming().flatten() {
-                if stop_bg.load(Ordering::SeqCst) {
-                    break;
-                }
-                handle_peer(stream, &on_show);
-            }
-        });
-        SingleInstanceHandle { addr, stopped }
-    }
-}
-
-/// Acquires the single-instance lock for Tavi. If another Tavi instance is already running,
-/// grants it foreground focus permission (Windows) and signals it to restore from the tray.
+/// Acquires the single-instance lock for Tavi and starts accepting immediately (buffering early
+/// `SHOW` wakeups until Tauri `setup` attaches the UI callback).
 pub fn acquire_single_instance(start_hidden: bool) -> SingleInstanceOutcome {
     let addr: SocketAddr = DEFAULT_ADDR.parse().expect("valid loopback address");
     acquire_on(addr, start_hidden)
@@ -85,7 +87,25 @@ fn acquire_on(addr: SocketAddr, start_hidden: bool) -> SingleInstanceOutcome {
     match TcpListener::bind(addr) {
         Ok(listener) => {
             let bound = listener.local_addr().unwrap_or(addr);
-            SingleInstanceOutcome::Primary(SingleInstanceGuard { listener, addr: bound })
+            let stopped = Arc::new(AtomicBool::new(false));
+            let pending_show = Arc::new(AtomicBool::new(false));
+            let on_show: Arc<Mutex<Option<ShowCallback>>> = Arc::new(Mutex::new(None));
+            let (stop_bg, pend_bg, cb_bg) = (Arc::clone(&stopped), Arc::clone(&pending_show), Arc::clone(&on_show));
+            let join = std::thread::spawn(move || {
+                for stream in listener.incoming().flatten() {
+                    if stop_bg.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    handle_peer(stream, &cb_bg, &pend_bg);
+                }
+            });
+            SingleInstanceOutcome::Primary(SingleInstanceHandle {
+                addr: bound,
+                stopped,
+                pending_show,
+                on_show,
+                worker: Arc::new(Mutex::new(Some(join))),
+            })
         }
         Err(_) => {
             if notify_existing(addr, !start_hidden) {
@@ -97,7 +117,7 @@ fn acquire_on(addr: SocketAddr, start_hidden: bool) -> SingleInstanceOutcome {
     }
 }
 
-fn handle_peer<F: Fn()>(mut stream: TcpStream, on_show: &F) {
+fn handle_peer(mut stream: TcpStream, on_show: &Mutex<Option<ShowCallback>>, pending_show: &AtomicBool) {
     let _ = stream.set_read_timeout(Some(PEER_IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(PEER_IO_TIMEOUT));
     let hello = format!("{}{}\n", HELLO_PREFIX, std::process::id());
@@ -113,7 +133,12 @@ fn handle_peer<F: Fn()>(mut stream: TcpStream, on_show: &F) {
     }
     let cmd = line.trim();
     if cmd == "SHOW" {
-        on_show();
+        let handled = on_show.lock().ok().and_then(|slot| {
+            slot.as_ref().map(|f| { f(); })
+        }).is_some();
+        if !handled {
+            pending_show.store(true, Ordering::SeqCst);
+        }
     }
     if cmd == "SHOW" || cmd == "PING" {
         let _ = stream.write_all(b"OK\n");
@@ -167,37 +192,34 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn secondary_launch_notifies_primary_and_triggers_show() {
+    fn secondary_launch_notifies_primary_buffers_early_show_and_joins_on_release() {
         let probe = TcpListener::bind("127.0.0.1:0").expect("ephemeral port");
         let addr = probe.local_addr().unwrap();
         drop(probe);
 
-        let guard = match acquire_on(addr, false) {
-            SingleInstanceOutcome::Primary(g) => g,
+        let handle = match acquire_on(addr, false) {
+            SingleInstanceOutcome::Primary(h) => h,
             _ => panic!("expected primary instance"),
         };
 
+        // Early secondary launch before attach_show_handler buffers SHOW cleanly without timing out
+        assert!(matches!(acquire_on(addr, false), SingleInstanceOutcome::SecondaryNotified));
+
         let shown = Arc::new(AtomicUsize::new(0));
         let shown_bg = Arc::clone(&shown);
-        let handle = guard.spawn_listener(move || {
-            shown_bg.fetch_add(1, Ordering::SeqCst);
-        });
+        handle.attach_show_handler(move || { shown_bg.fetch_add(1, Ordering::SeqCst); });
+        assert_eq!(shown.load(Ordering::SeqCst), 1);
 
         // Foreground second launch wakes primary
-        match acquire_on(addr, false) {
-            SingleInstanceOutcome::SecondaryNotified => {}
-            SingleInstanceOutcome::Primary(_) => panic!("second bind unexpectedly succeeded on {addr}"),
-            SingleInstanceOutcome::Unavailable => panic!("notify_existing returned false on {addr}"),
-        }
-        assert_eq!(shown.load(Ordering::SeqCst), 1);
+        assert!(matches!(acquire_on(addr, false), SingleInstanceOutcome::SecondaryNotified));
+        assert_eq!(shown.load(Ordering::SeqCst), 2);
 
         // Background second launch confirms primary without popping the window
         assert!(matches!(acquire_on(addr, true), SingleInstanceOutcome::SecondaryNotified));
-        assert_eq!(shown.load(Ordering::SeqCst), 1);
+        assert_eq!(shown.load(Ordering::SeqCst), 2);
 
-        // Releasing before restart frees the port immediately for the relaunched process
+        // Releasing joins the acceptor thread so the port is immediately free without sleep
         handle.release();
-        std::thread::sleep(Duration::from_millis(40));
         assert!(matches!(acquire_on(addr, false), SingleInstanceOutcome::Primary(_)));
     }
 }

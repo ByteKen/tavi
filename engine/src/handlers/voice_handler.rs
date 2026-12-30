@@ -7,15 +7,23 @@ use crate::adapters::voice::whisper_model_store::{
 use crate::domain::market::ApiError;
 use crate::handlers::terminal_handler::AppState;
 
-#[derive(Default)]
 pub struct VoiceDownloadState {
     active_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+    io_lock: Arc<tokio::sync::Mutex<()>>,
     model_base_url: Option<String>,
+}
+
+impl Default for VoiceDownloadState {
+    fn default() -> Self { Self::with_base_url(None) }
 }
 
 impl VoiceDownloadState {
     pub fn with_base_url(model_base_url: Option<String>) -> Self {
-        Self { active_cancel: Arc::new(Mutex::new(None)), model_base_url }
+        Self {
+            active_cancel: Arc::new(Mutex::new(None)),
+            io_lock: Arc::new(tokio::sync::Mutex::new(())),
+            model_base_url,
+        }
     }
 
     fn apply_base_url(&self, mut status: WhisperModelStatus) -> WhisperModelStatus {
@@ -24,6 +32,7 @@ impl VoiceDownloadState {
         }
         status
     }
+
     fn begin(&self) -> Result<Arc<AtomicBool>, ApiError> {
         let mut slot = self
             .active_cancel
@@ -69,6 +78,7 @@ pub async fn download_local_whisper_model(
     voice: State<'_, VoiceDownloadState>,
 ) -> Result<WhisperModelStatus, ApiError> {
     let cancel_flag = voice.begin()?;
+    let _io_guard = voice.io_lock.lock().await;
     let app_dir = state.app_dir.clone();
     let emit_app = app.clone();
     let result = download_whisper_model(&app_dir, cancel_flag, move |progress| {
@@ -86,10 +96,16 @@ pub fn cancel_local_whisper_download(voice: State<'_, VoiceDownloadState>) -> bo
 }
 
 #[tauri::command]
-pub fn delete_local_whisper_model(
+pub async fn delete_local_whisper_model(
     state: State<'_, AppState>,
     voice: State<'_, VoiceDownloadState>,
 ) -> Result<WhisperModelStatus, ApiError> {
     voice.cancel();
-    delete_whisper_model(&state.app_dir).map(|st| voice.apply_base_url(st))
+    // Wait until any in-flight download task observes cancellation and closes its .part handles.
+    let _io_guard = voice.io_lock.lock().await;
+    let app_dir = state.app_dir.clone();
+    let status = tokio::task::spawn_blocking(move || delete_whisper_model(&app_dir))
+        .await
+        .map_err(|e| ApiError::new("VOICE_DELETE_FAILED", format!("Delete task failed: {e}")))??;
+    Ok(voice.apply_base_url(status))
 }

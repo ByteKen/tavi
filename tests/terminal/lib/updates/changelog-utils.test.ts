@@ -5,6 +5,7 @@ import {
   parseChangelogMarkdown,
   parseInlineMarkdown,
 } from '@/lib/updates/changelog-utils';
+import { compareSemver } from '@/lib/updates/update-check-utils';
 
 describe('changelog-utils', () => {
   it('parses headings, bullets, numbered lists, blockquotes, rules, and paragraphs', () => {
@@ -55,5 +56,14 @@ describe('changelog-utils', () => {
     expect(formatBytes(512)).toBe('512 B');
     expect(formatBytes(12_800)).toBe('13 KB');
     expect(formatBytes(19_300_000)).toBe('18.4 MB');
+  });
+
+  it('orders SemVer prereleases strictly below stable releases per SemVer 2.0.0', () => {
+    expect(compareSemver('0.10.2-rc.1', '0.10.2')).toBe(-1);
+    expect(compareSemver('0.10.2', '0.10.2-rc.1')).toBe(1);
+    expect(compareSemver('0.10.2-rc.2', '0.10.2-rc.1')).toBe(1);
+    expect(compareSemver('0.10.2-rc.10', '0.10.2-rc.2')).toBe(1);
+    expect(compareSemver('0.10.2-beta.1', '0.10.2-alpha.9')).toBe(1);
+    expect(compareSemver('0.10.2+build.5', '0.10.2+build.9')).toBe(0);
   });
 });

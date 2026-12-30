@@ -3,8 +3,10 @@ import fs from 'node:fs';
 const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
 const tauri = JSON.parse(fs.readFileSync('engine/tauri.conf.json', 'utf8')).version;
 const cargo = fs.readFileSync('engine/Cargo.toml', 'utf8').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-if (!pkg || pkg !== tauri || pkg !== cargo) {
-  throw new Error(`Version mismatch: package=${pkg} tauri=${tauri} cargo=${cargo}`);
+const fallback = fs.readFileSync('terminal/src/lib/updates/update-check-utils.ts', 'utf8')
+  .match(/TAVI_FALLBACK_VERSION\s*=\s*'([^']+)'/)?.[1];
+if (!pkg || pkg !== tauri || pkg !== cargo || pkg !== fallback) {
+  throw new Error(`Version mismatch: package=${pkg} tauri=${tauri} cargo=${cargo} fallback=${fallback}`);
 }
 
 const mq5 = fs.readFileSync('bridge/TaviBridge.mq5', 'utf8').match(/#property\s+version\s+"([^"]+)"/)?.[1];

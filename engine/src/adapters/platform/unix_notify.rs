@@ -32,7 +32,7 @@ pub fn send_notification(title: &str, body: &str, silent: bool) -> Result<(), Ap
 pub fn send_notification(title: &str, body: &str, silent: bool) -> Result<(), ApiError> {
     let clean_title = title.trim();
     let clean_body = if body.trim().is_empty() { "Alert triggered" } else { body.trim() };
-    let mut cmd = std::process::Command::new("notify-send");
+    let mut cmd = super::linux_cmd::host_command("notify-send");
     cmd.args(["--app-name=Tavi", "--urgency=normal"]);
     if silent {
         cmd.args(["-h", "int:suppress-sound:1"]);

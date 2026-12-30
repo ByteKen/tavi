@@ -4,6 +4,7 @@ use crate::adapters::data_api::mtf_source::MtfWarmMode;
 pub use crate::adapters::mcp::plan_schemas::plan_tool_definitions;
 use crate::adapters::mcp::server::McpDeps;
 use crate::use_cases::chart_plan::anchor::anchor_chart_plan_to_bars;
+use crate::use_cases::chart_plan::fvg_audit::audit_plan_fvg_zones;
 use crate::use_cases::chart_plan::parse::parse_and_validate_chart_plan;
 use crate::use_cases::market_context::context::now_iso_utc;
 use crate::use_cases::market_context::session_window_stats::compute_session_window_stats;
@@ -141,6 +142,16 @@ fn run_draw_plan_tool(deps: &McpDeps, args: &Value) -> Value {
             let htf_bars = deps.hub.cached_htf_bars(&plan.symbol);
             let plan_step = timeframe_seconds(&plan.timeframe);
             anchor_chart_plan_to_bars(&mut plan, &primary_bars, &htf_bars, plan_step);
+            let grounding_warnings = audit_plan_fvg_zones(&mut plan, &primary_bars, &htf_bars);
+            let has_visuals = plan.time_window.is_some()
+                || !plan.levels.is_empty()
+                || !plan.zones.is_empty()
+                || !plan.paths.is_empty()
+                || !plan.drawings.is_empty()
+                || plan.trade_box.is_some();
+            if !has_visuals && !grounding_warnings.is_empty() {
+                return json!({ "content": [{ "type": "text", "text": json!({ "status": "needs_correction", "executed": false, "grounding_warnings": grounding_warnings }).to_string() }] });
+            }
             if let Some(ref mut tb) = plan.trade_box {
                 if !tb.cited_ids.is_empty() {
                     if let Some(rep) = deps.hub.validate_ghost_citations(&plan.symbol, &tb.cited_ids) {
@@ -150,7 +161,11 @@ fn run_draw_plan_tool(deps: &McpDeps, args: &Value) -> Value {
                 }
             }
             deps.hub.set_chart_plan(Some(plan.clone()));
-            json!({ "content": [{ "type": "text", "text": json!({ "status": "drawn_on_chart", "executed": false, "editable": true, "plan": plan }).to_string() }] })
+            let mut body = json!({ "status": "drawn_on_chart", "executed": false, "editable": true, "plan": plan });
+            if !grounding_warnings.is_empty() {
+                body["grounding_warnings"] = json!(grounding_warnings);
+            }
+            json!({ "content": [{ "type": "text", "text": body.to_string() }] })
         }
         Err(e) => json!({ "isError": true, "content": [{ "type": "text", "text": e.message }] }),
     }

@@ -5,14 +5,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use futures_util::StreamExt;
-use reqwest::Client;
+use reqwest::{redirect, Client};
 use serde::Serialize;
+use crate::adapters::platform::crypto_util::Sha256Hasher;
 use crate::domain::market::ApiError;
 
 pub const WHISPER_MODEL_ID: &str = "onnx-community/moonshine-base-ONNX";
 const HF_RESOLVE_BASE: &str = "https://huggingface.co/onnx-community/moonshine-base-ONNX/resolve/main";
 const STORE_SUBDIR: &str = "models/moonshine-base";
 const LEGACY_WHISPER_SUBDIR: &str = "models/whisper-base";
+pub const MAX_MODEL_FILE_BYTES: u64 = 96 * 1024 * 1024;
 
 /// Exact manifest for `onnx-community/moonshine-base-ONNX` quantized (`q8`) ONNX runtime (~63.8 MiB total).
 pub const WHISPER_FILES: &[(&str, u64)] = &[
@@ -47,44 +49,40 @@ pub struct WhisperDownloadProgress {
 }
 
 pub fn model_protocol_base_url() -> &'static str {
-    #[cfg(target_os = "windows")]
-    {
-        "http://tavi-model.localhost/"
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        "tavi-model://localhost/"
-    }
+    #[cfg(target_os = "windows")] { "http://tavi-model.localhost/" }
+    #[cfg(not(target_os = "windows"))] { "tavi-model://localhost/" }
 }
 
-pub fn whisper_store_root(app_dir: &Path) -> PathBuf {
-    app_dir.join(STORE_SUBDIR)
+pub fn whisper_store_root(app_dir: &Path) -> PathBuf { app_dir.join(STORE_SUBDIR) }
+fn whisper_model_dir(app_dir: &Path) -> PathBuf { whisper_store_root(app_dir).join(WHISPER_MODEL_ID) }
+pub fn expected_total_bytes() -> u64 { WHISPER_FILES.iter().map(|(_, sz)| *sz).sum() }
+
+/// Returns true only for exact manifest paths under `WHISPER_MODEL_ID/<rel>`.
+pub fn is_allowed_model_rel_path(rel_posix: &str) -> bool {
+    let Some(rest) = rel_posix.strip_prefix(WHISPER_MODEL_ID).and_then(|s| s.strip_prefix('/')) else {
+        return false;
+    };
+    WHISPER_FILES.iter().any(|&(file, _)| file == rest)
 }
 
-fn whisper_model_dir(app_dir: &Path) -> PathBuf {
-    whisper_store_root(app_dir).join(WHISPER_MODEL_ID)
-}
-
-pub fn expected_total_bytes() -> u64 {
-    WHISPER_FILES.iter().map(|(_, sz)| *sz).sum()
+fn is_regular_non_symlink(path: &Path) -> Option<u64> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    (!meta.file_type().is_symlink() && meta.is_file() && meta.len() > 0 && meta.len() <= MAX_MODEL_FILE_BYTES)
+        .then_some(meta.len())
 }
 
 pub fn get_whisper_model_status(app_dir: &Path) -> WhisperModelStatus {
     get_whisper_model_status_with_base(app_dir, None)
 }
 
-pub fn get_whisper_model_status_with_base(
-    app_dir: &Path,
-    base_url_override: Option<&str>,
-) -> WhisperModelStatus {
+pub fn get_whisper_model_status_with_base(app_dir: &Path, base_url_override: Option<&str>) -> WhisperModelStatus {
     let dir = whisper_model_dir(app_dir);
     let mut installed_bytes = 0_u64;
     let mut all_present = true;
     for &(rel, _) in WHISPER_FILES {
-        let path = dir.join(rel);
-        match fs::metadata(&path) {
-            Ok(meta) if meta.is_file() && meta.len() > 0 => installed_bytes += meta.len(),
-            _ => all_present = false,
+        match is_regular_non_symlink(&dir.join(rel)) {
+            Some(len) => installed_bytes += len,
+            None => all_present = false,
         }
     }
     WhisperModelStatus {
@@ -92,10 +90,7 @@ pub fn get_whisper_model_status_with_base(
         model_id: WHISPER_MODEL_ID.to_string(),
         total_bytes: expected_total_bytes(),
         installed_bytes,
-        base_url: base_url_override
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| model_protocol_base_url())
-            .to_string(),
+        base_url: base_url_override.filter(|s| !s.is_empty()).unwrap_or_else(|| model_protocol_base_url()).to_string(),
     }
 }
 
@@ -106,127 +101,150 @@ pub fn delete_whisper_model(app_dir: &Path) -> Result<WhisperModelStatus, ApiErr
             .map_err(|e| ApiError::new("VOICE_DELETE_FAILED", format!("Could not remove voice model: {e}")))?;
     }
     let legacy = app_dir.join(LEGACY_WHISPER_SUBDIR);
-    if legacy.exists() {
-        let _ = fs::remove_dir_all(&legacy);
-    }
+    if legacy.exists() { let _ = fs::remove_dir_all(&legacy); }
     Ok(get_whisper_model_status(app_dir))
 }
 
+pub(crate) fn is_allowed_hf_redirect(scheme: &str, host: &str) -> bool {
+    if !scheme.eq_ignore_ascii_case("https") { return false; }
+    let h = host.to_ascii_lowercase();
+    h == "huggingface.co" || h == "hf.co"
+        || h.ends_with(".huggingface.co") || h.ends_with(".hf.co")
+}
+
+fn extract_lfs_sha256_header(headers: &reqwest::header::HeaderMap) -> Option<String> {
+    for name in ["x-linked-etag", "etag"] {
+        let Some(raw) = headers.get(name).and_then(|v| v.to_str().ok()) else { continue };
+        let clean = raw.trim().trim_start_matches("W/").trim_matches('"').to_ascii_lowercase();
+        if clean.len() == 64 && clean.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(clean);
+        }
+    }
+    None
+}
+
 fn build_download_client() -> Result<Client, ApiError> {
+    let policy = redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("too many redirects");
+        }
+        let u = attempt.url();
+        let host = u.host_str().unwrap_or("");
+        if is_allowed_hf_redirect(u.scheme(), host) {
+            attempt.follow()
+        } else {
+            attempt.error("blocked redirect to untrusted host")
+        }
+    });
     Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(300))
+        .redirect(policy)
         .user_agent("Tavi-Terminal/1.0")
         .build()
         .map_err(|e| ApiError::new("VOICE_HTTP_INIT", format!("Download client error: {e}")))
 }
 
-pub async fn download_whisper_model<F>(
-    app_dir: &Path,
-    cancelled: Arc<AtomicBool>,
-    emit: F,
-) -> Result<WhisperModelStatus, ApiError>
-where
-    F: Fn(WhisperDownloadProgress),
-{
+pub async fn download_whisper_model<F>(app_dir: &Path, cancelled: Arc<AtomicBool>, emit: F) -> Result<WhisperModelStatus, ApiError>
+where F: Fn(WhisperDownloadProgress) {
     let client = build_download_client()?;
     let model_dir = whisper_model_dir(app_dir);
     let total_bytes = expected_total_bytes();
     let mut completed_bytes: u64 = 0;
 
     for &(rel, expected_size) in WHISPER_FILES {
-        if cancelled.load(Ordering::Relaxed) {
-            return Err(ApiError::new("VOICE_CANCELLED", "Whisper model download cancelled."));
-        }
+        if cancelled.load(Ordering::Relaxed) { return Err(ApiError::new("VOICE_CANCELLED", "Whisper model download cancelled.")); }
         let target = model_dir.join(rel);
-        if let Ok(meta) = fs::metadata(&target) {
-            if meta.is_file() && meta.len() > 0 {
-                completed_bytes += meta.len().min(expected_size);
-                continue;
-            }
+        if let Some(len) = is_regular_non_symlink(&target) {
+            completed_bytes += len.min(expected_size);
+            continue;
         }
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| ApiError::new("VOICE_IO", format!("Failed to create model directory: {e}")))?;
+            fs::create_dir_all(parent).map_err(|e| ApiError::new("VOICE_IO", format!("Failed to create model directory: {e}")))?;
         }
-
         let url = format!("{HF_RESOLVE_BASE}/{rel}");
-        let resp = client
-            .get(&url)
-            .send()
-            .await
+        let resp = client.get(&url).send().await
             .map_err(|e| ApiError::new("VOICE_NETWORK", format!("Failed downloading {rel}: {e}")))?;
         if !resp.status().is_success() {
-            return Err(ApiError::new(
-                "VOICE_HTTP",
-                format!("Download failed for {rel} (HTTP {}).", resp.status().as_u16()),
-            ));
+            return Err(ApiError::new("VOICE_HTTP", format!("Download failed for {rel} (HTTP {}).", resp.status().as_u16())));
         }
-
+        let expected_sha = extract_lfs_sha256_header(resp.headers());
+        let max_file_bytes = expected_size.saturating_add(4 * 1024 * 1024).min(MAX_MODEL_FILE_BYTES);
         let part_path = target.with_extension("part");
         let mut out = fs::File::create(&part_path)
             .map_err(|e| ApiError::new("VOICE_IO", format!("Failed to write {rel}: {e}")))?;
         let mut stream = resp.bytes_stream();
+        let mut hasher = Sha256Hasher::new();
         let mut file_bytes: u64 = 0;
         let mut last_emit = Instant::now();
 
         while let Some(chunk_res) = stream.next().await {
             if cancelled.load(Ordering::Relaxed) {
-                drop(out);
-                let _ = fs::remove_file(&part_path);
+                drop(out); let _ = fs::remove_file(&part_path);
                 return Err(ApiError::new("VOICE_CANCELLED", "Whisper model download cancelled."));
             }
-            let chunk = chunk_res
-                .map_err(|e| ApiError::new("VOICE_STREAM", format!("Stream interrupted on {rel}: {e}")))?;
-            out.write_all(&chunk)
-                .map_err(|e| ApiError::new("VOICE_IO", format!("Disk write error on {rel}: {e}")))?;
-            file_bytes += chunk.len() as u64;
-
+            let chunk = chunk_res.map_err(|e| ApiError::new("VOICE_STREAM", format!("Stream interrupted on {rel}: {e}")))?;
+            file_bytes = file_bytes.saturating_add(chunk.len() as u64);
+            if file_bytes > max_file_bytes {
+                drop(out); let _ = fs::remove_file(&part_path);
+                return Err(ApiError::new("VOICE_SIZE_EXCEEDED", format!("Downloaded file {rel} exceeded expected size limit.")));
+            }
+            hasher.update(&chunk);
+            out.write_all(&chunk).map_err(|e| ApiError::new("VOICE_IO", format!("Disk write error on {rel}: {e}")))?;
             if last_emit.elapsed() >= Duration::from_millis(90) {
                 let done_now = (completed_bytes + file_bytes).min(total_bytes);
                 let pct = ((done_now as f64 / total_bytes.max(1) as f64) * 100.0).min(99.9) as f32;
-                emit(WhisperDownloadProgress {
-                    file: rel.to_string(),
-                    downloaded_bytes: done_now,
-                    total_bytes,
-                    percent: pct,
-                    done: false,
-                });
+                emit(WhisperDownloadProgress { file: rel.to_string(), downloaded_bytes: done_now, total_bytes, percent: pct, done: false });
                 last_emit = Instant::now();
             }
         }
         out.flush().map_err(|e| ApiError::new("VOICE_IO", format!("Flush error on {rel}: {e}")))?;
         drop(out);
 
+        let actual_sha = hasher.finalize_hex();
         if file_bytes == 0 {
             let _ = fs::remove_file(&part_path);
             return Err(ApiError::new("VOICE_EMPTY", format!("Empty download received for {rel}.")));
         }
-        fs::rename(&part_path, &target)
-            .map_err(|e| ApiError::new("VOICE_IO", format!("Could not finalize {rel}: {e}")))?;
+        if let Some(exp) = expected_sha {
+            if actual_sha != exp {
+                let _ = fs::remove_file(&part_path);
+                return Err(ApiError::new("VOICE_CHECKSUM_MISMATCH", format!("Integrity check failed for {rel}.")));
+            }
+        }
+        if rel.ends_with(".json") {
+            let parsed = fs::read(&part_path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+            if parsed.is_none() {
+                let _ = fs::remove_file(&part_path);
+                return Err(ApiError::new("VOICE_CORRUPT_JSON", format!("Downloaded metadata file {rel} is not valid JSON.")));
+            }
+        }
+        fs::rename(&part_path, &target).map_err(|e| ApiError::new("VOICE_IO", format!("Could not finalize {rel}: {e}")))?;
         completed_bytes += file_bytes.min(expected_size);
-
         let pct = ((completed_bytes as f64 / total_bytes.max(1) as f64) * 100.0).min(99.9) as f32;
-        emit(WhisperDownloadProgress {
-            file: rel.to_string(),
-            downloaded_bytes: completed_bytes.min(total_bytes),
-            total_bytes,
-            percent: pct,
-            done: false,
-        });
+        emit(WhisperDownloadProgress { file: rel.to_string(), downloaded_bytes: completed_bytes.min(total_bytes), total_bytes, percent: pct, done: false });
     }
 
     let status = get_whisper_model_status(app_dir);
     let legacy = app_dir.join(LEGACY_WHISPER_SUBDIR);
-    if legacy.exists() {
-        let _ = fs::remove_dir_all(&legacy);
-    }
-    emit(WhisperDownloadProgress {
-        file: String::new(),
-        downloaded_bytes: status.installed_bytes,
-        total_bytes,
-        percent: 100.0,
-        done: true,
-    });
+    if legacy.exists() { let _ = fs::remove_dir_all(&legacy); }
+    emit(WhisperDownloadProgress { file: String::new(), downloaded_bytes: status.installed_bytes, total_bytes, percent: 100.0, done: true });
     Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enforces_manifest_allowlist_and_hf_https_redirects() {
+        assert!(is_allowed_model_rel_path("onnx-community/moonshine-base-ONNX/config.json"));
+        assert!(is_allowed_model_rel_path("onnx-community/moonshine-base-ONNX/onnx/encoder_model_quantized.onnx"));
+        assert!(!is_allowed_model_rel_path("onnx-community/moonshine-base-ONNX/../../tavi.db"));
+        assert!(!is_allowed_model_rel_path("onnx-community/moonshine-base-ONNX/extra.bin"));
+        assert!(is_allowed_hf_redirect("https", "huggingface.co"));
+        assert!(is_allowed_hf_redirect("https", "cas-bridge.xethub.hf.co"));
+        assert!(!is_allowed_hf_redirect("http", "huggingface.co"));
+        assert!(!is_allowed_hf_redirect("https", "evil.example.com"));
+    }
 }

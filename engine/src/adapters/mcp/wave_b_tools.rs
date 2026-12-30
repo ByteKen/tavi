@@ -3,10 +3,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::task::JoinSet;
 use crate::adapters::agent::hub_context::now_utc_secs;
-use crate::adapters::econ_calendar::{
-    get_fresh_cached_calendar, get_stale_cached_calendar, now_epoch_ms, store_calendar_cache,
-    week_utc_bounds, EconomicCalendarEvent, MT5_CALENDAR_SOURCE,
-};
+use crate::adapters::econ_calendar::{fetch_calendar_week, EconomicCalendarEvent, MT5_CALENDAR_SOURCE};
 use crate::adapters::data_api::mtf_source::MtfWarmMode;
 use crate::adapters::mcp::server::McpDeps;
 pub use crate::adapters::mcp::wave_b_schemas::wave_b_tool_definitions;
@@ -85,25 +82,9 @@ async fn run_multi_symbol_tool(deps: &McpDeps, args: &Value) -> Value {
 }
 
 async fn fetch_week_events(deps: &McpDeps, week_key: &str, force: bool) -> (Vec<EconomicCalendarEvent>, Option<String>) {
-    if !force {
-        if let Some(hit) = get_fresh_cached_calendar(week_key) {
-            return (hit.events, hit.notice);
-        }
-    }
-    let now_sec = (now_epoch_ms() / 1000) as i64;
-    let (wk, from_ts, to_ts) = week_utc_bounds(week_key, now_sec);
-    if !deps.bridge.is_connected() {
-        return match get_stale_cached_calendar(wk, "MT5 offline — showing cached calendar snapshot.".into()) {
-            Some(stale) => (stale.events, stale.notice),
-            None => (Vec::new(), Some("MT5 is offline and no cached economic calendar is available yet.".into())),
-        };
-    }
-    match deps.bridge.request_calendar(wk, from_ts, to_ts, CALENDAR_RPC_TIMEOUT).await {
-        Ok(events) => (store_calendar_cache(wk, events).events, None),
-        Err(err) => match get_stale_cached_calendar(wk, format!("{} Showing cached snapshot.", err.message)) {
-            Some(stale) => (stale.events, stale.notice),
-            None => (Vec::new(), Some(err.message)),
-        },
+    match fetch_calendar_week(&deps.bridge, week_key, force, CALENDAR_RPC_TIMEOUT).await {
+        Ok(resp) => (resp.events, resp.notice),
+        Err(err) => (Vec::new(), Some(err.message)),
     }
 }
 

@@ -46,17 +46,22 @@ pub fn is_allowed_host(host: Option<&str>) -> bool {
 }
 
 pub fn is_allowed_origin(origin: Option<&str>) -> bool {
-    let Some(raw) = origin.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(raw) = origin else {
         return true; // Non-browser local MCP/CLI clients omit Origin
     };
-    if raw.eq_ignore_ascii_case("tauri://localhost")
-        || raw.eq_ignore_ascii_case("http://tauri.localhost")
-        || raw.eq_ignore_ascii_case("https://tauri.localhost")
+    let trimmed = raw.trim();
+    if trimmed.is_empty() { return false; }
+    if trimmed.eq_ignore_ascii_case("tauri://localhost")
+        || trimmed.eq_ignore_ascii_case("http://tauri.localhost")
+        || trimmed.eq_ignore_ascii_case("https://tauri.localhost")
     {
         return true;
     }
-    if let Some(rest) = raw.strip_prefix("http://").or_else(|| raw.strip_prefix("HTTP://")) {
-        return !rest.contains('/') && !rest.contains('@') && is_loopback_host_port(rest);
+    #[cfg(debug_assertions)]
+    if trimmed.eq_ignore_ascii_case("http://127.0.0.1:1420")
+        || trimmed.eq_ignore_ascii_case("http://localhost:1420")
+    {
+        return true;
     }
     false
 }
@@ -181,7 +186,7 @@ pub async fn write_http<S: AsyncWrite + Unpin>(
          {body}",
         body.len()
     );
-    let _ = stream.write_all(resp.as_bytes()).await;
+    let _ = tokio::time::timeout(HTTP_IO_TIMEOUT, stream.write_all(resp.as_bytes())).await;
 }
 
 #[cfg(test)]
@@ -217,8 +222,12 @@ mod tests {
         assert!(is_allowed_origin(None));
         assert!(is_allowed_origin(Some("tauri://localhost")));
         assert!(is_allowed_origin(Some("http://tauri.localhost")));
+        assert!(is_allowed_origin(Some("https://tauri.localhost")));
         assert!(is_allowed_origin(Some("http://127.0.0.1:1420")));
         assert!(is_allowed_origin(Some("http://localhost:1420")));
+        assert!(!is_allowed_origin(Some("http://localhost:3000")));
+        assert!(!is_allowed_origin(Some("http://127.0.0.1:8080")));
+        assert!(!is_allowed_origin(Some("")));
         assert!(!is_allowed_origin(Some("https://evil.com")));
         assert!(!is_allowed_origin(Some("null")));
         assert!(!is_allowed_origin(Some("http://127.0.0.1.evil.com")));

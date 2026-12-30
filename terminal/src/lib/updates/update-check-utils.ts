@@ -8,7 +8,8 @@ export type UpdateCheckOutcome =
   | { status: 'error'; current: string; message: string; checkedAt: string };
 
 export function parseSemver(raw: string): [number, number, number] {
-  const cleaned = raw.trim().replace(/^v/i, '').split('-')[0] ?? '0.0.0';
+  const withoutBuild = raw.trim().replace(/^v/i, '').split('+')[0] ?? '0.0.0';
+  const cleaned = withoutBuild.split('-')[0] ?? '0.0.0';
   const parts = cleaned.split('.').map((n) => Number.parseInt(n, 10));
   return [
     Number.isFinite(parts[0]) ? parts[0] : 0,
@@ -17,13 +18,41 @@ export function parseSemver(raw: string): [number, number, number] {
   ];
 }
 
-/** Returns `1` if `a > b`, `-1` if `a < b`, or `0` if equal. */
+function extractPrerelease(raw: string): string[] {
+  const withoutBuild = raw.trim().replace(/^v/i, '').split('+')[0] ?? '';
+  const dash = withoutBuild.indexOf('-');
+  if (dash < 0) return [];
+  const rest = withoutBuild.slice(dash + 1).trim();
+  return rest ? rest.split('.') : [];
+}
+
+/** SemVer 2.0.0 precedence comparison: returns `1` if `a > b`, `-1` if `a < b`, or `0` if equal. */
 export function compareSemver(a: string, b: string): number {
   const [a0, a1, a2] = parseSemver(a);
   const [b0, b1, b2] = parseSemver(b);
   if (a0 !== b0) return a0 > b0 ? 1 : -1;
   if (a1 !== b1) return a1 > b1 ? 1 : -1;
   if (a2 !== b2) return a2 > b2 ? 1 : -1;
+
+  const preA = extractPrerelease(a);
+  const preB = extractPrerelease(b);
+  if (preA.length === 0 && preB.length === 0) return 0;
+  if (preA.length === 0) return 1;
+  if (preB.length === 0) return -1;
+
+  const len = Math.max(preA.length, preB.length);
+  for (let i = 0; i < len; i += 1) {
+    if (i >= preA.length) return -1;
+    if (i >= preB.length) return 1;
+    const idA = preA[i];
+    const idB = preB[i];
+    if (idA === idB) continue;
+    const numA = /^\d+$/.test(idA);
+    const numB = /^\d+$/.test(idB);
+    if (numA && numB) return Number(idA) > Number(idB) ? 1 : -1;
+    if (numA !== numB) return numA ? -1 : 1;
+    return idA > idB ? 1 : -1;
+  }
   return 0;
 }
 

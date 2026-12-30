@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -9,14 +10,18 @@ use crate::handlers::terminal_handler::AppState;
 
 const TRAY_ID: &str = "tavi-tray";
 static QUITTING: AtomicBool = AtomicBool::new(false);
+static MAIN_WIN_CREATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
 fn is_local_app_url(url: &tauri::Url) -> bool {
     matches!(url.scheme(), "tauri" | "http" | "https")
         && matches!(url.host_str(), Some("localhost" | "tauri.localhost" | "127.0.0.1"))
 }
 
-/// Creates the `main` WebView window lazily on demand (after tray registration) and optionally shows it.
+/// Creates the `main` WebView window lazily on demand (guarded against duplicate races) and optionally shows it.
+/// Must be called from a non-UI thread (or during initial `setup`) — never inside `run_on_main_thread` or tray callbacks,
+/// where synchronous `WebviewWindowBuilder::build()` deadlocks Windows WebView2 STA initialization.
 pub fn ensure_main_window(app: &AppHandle, show: bool) -> tauri::Result<()> {
+    let _guard = MAIN_WIN_CREATE_LOCK.get_or_init(|| Mutex::new(())).lock();
     let win = if let Some(existing) = app.get_webview_window("main") {
         existing
     } else {
@@ -57,6 +62,23 @@ pub fn ensure_main_window(app: &AppHandle, show: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Safe entry point for tray callbacks, single-instance wakes, and macOS Dock reopens:
+/// shows an existing `main` window inline, or builds it on a worker thread to prevent WebView2 STA deadlocks.
+pub fn ensure_main_window_async(app: &AppHandle, show: bool) {
+    if let Some(win) = app.get_webview_window("main") {
+        if show {
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_focus();
+        }
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let _ = ensure_main_window(&handle, show);
+    });
+}
+
 pub fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
     if app.tray_by_id(TRAY_ID).is_some() {
         return Ok(());
@@ -71,10 +93,11 @@ pub fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
+        .show_menu_on_left_click(false)
         .tooltip("Tavi — MetaTrader 5 Terminal")
         .on_menu_event(|app_handle, event| match event.id().as_ref() {
             "open_tavi" => {
-                let _ = ensure_main_window(app_handle, true);
+                ensure_main_window_async(app_handle, true);
             }
             "show_mt5" => {
                 if let Some(state) = app_handle.try_state::<AppState>() {
@@ -110,7 +133,7 @@ pub fn setup_system_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                let _ = ensure_main_window(tray.app_handle(), true);
+                ensure_main_window_async(tray.app_handle(), true);
             }
         });
 

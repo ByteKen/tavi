@@ -19,7 +19,6 @@ pub fn parse_pid_marker_record(raw: &str) -> Option<PidMarker> {
 
 pub fn parse_pid_marker(raw: &str) -> Option<u32> { parse_pid_marker_record(raw).map(|r| r.pid) }
 pub fn read_pid_marker_record(path: &Path) -> Option<PidMarker> { std::fs::read_to_string(path).ok().and_then(|s| parse_pid_marker_record(&s)) }
-pub fn read_pid_marker(path: &Path) -> Option<u32> { read_pid_marker_record(path).map(|r| r.pid) }
 
 pub fn write_pid_marker_with_identity(path: &Path, pid: u32, identity: Option<&str>) {
     if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
@@ -30,7 +29,6 @@ pub fn write_pid_marker_with_identity(path: &Path, pid: u32, identity: Option<&s
     let _ = std::fs::write(path, body.as_bytes());
 }
 
-pub fn write_pid_marker(path: &Path, pid: u32) { write_pid_marker_with_identity(path, pid, None); }
 pub fn clear_pid_marker(path: &Path) { let _ = std::fs::remove_file(path); }
 
 /// Verifies that a Unix command line belongs to MT5 (`terminal64`) or a Wine host process,

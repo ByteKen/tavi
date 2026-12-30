@@ -1,11 +1,14 @@
 use crate::domain::market::ApiError;
-use crate::ports::secrets::CredentialStorePort;
+use crate::ports::secrets::{validate_credential_key, CredentialNamespace, CredentialStorePort};
 
 pub struct WindowsCredentialStore;
 
-#[cfg(any(windows, target_os = "macos"))]
-pub(crate) fn target_key(server: &str, login: &str) -> String {
-    format!("TAVI:MT5:{}:{}", server.trim(), login.trim())
+#[cfg(windows)]
+const MAX_WIN_CRED_BLOB_BYTES: usize = 2560;
+
+#[cfg(any(windows, target_os = "macos", test))]
+pub(crate) fn target_key(ns: CredentialNamespace, scope: &str, account: &str) -> String {
+    format!("{}:{}:{}", ns.target_prefix(), scope.trim(), account.trim())
 }
 
 #[cfg(windows)]
@@ -15,18 +18,23 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 
 #[cfg(windows)]
 impl CredentialStorePort for WindowsCredentialStore {
-    fn save_password(&self, server: &str, login: &str, password: &str) -> Result<(), ApiError> {
+    fn save_secret(&self, ns: CredentialNamespace, scope: &str, account: &str, password: &str) -> Result<(), ApiError> {
         use std::ptr;
         use windows_sys::Win32::Security::Credentials::{
             CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
         };
+        use crate::adapters::platform::crypto_util::wipe_bytes;
 
-        if server.trim().is_empty() || login.trim().is_empty() {
-            return Err(ApiError::new("CRED_INVALID_KEY", "Server and MT5 login ID are required."));
+        let (sc, acc) = validate_credential_key(ns, scope, account)?;
+        if password.len() > MAX_WIN_CRED_BLOB_BYTES {
+            return Err(ApiError::new(
+                "CRED_TOO_LARGE",
+                "Secret exceeds Windows Credential Manager maximum size (2560 bytes).",
+            ));
         }
 
-        let mut target = to_wide_null(&target_key(server, login));
-        let mut user = to_wide_null(login.trim());
+        let mut target = to_wide_null(&target_key(ns, sc, acc));
+        let mut user = to_wide_null(acc);
         let mut secret = password.as_bytes().to_vec();
 
         let cred = CREDENTIALW {
@@ -45,7 +53,7 @@ impl CredentialStorePort for WindowsCredentialStore {
         };
 
         let ok = unsafe { CredWriteW(&cred, 0) };
-        secret.fill(0);
+        wipe_bytes(&mut secret);
 
         if ok == 0 {
             return Err(ApiError::new(
@@ -56,26 +64,22 @@ impl CredentialStorePort for WindowsCredentialStore {
         Ok(())
     }
 
-    fn load_password(&self, server: &str, login: &str) -> Result<Option<String>, ApiError> {
+    fn load_secret(&self, ns: CredentialNamespace, scope: &str, account: &str) -> Result<Option<String>, ApiError> {
         use std::ptr;
         use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
         use windows_sys::Win32::Security::Credentials::{
             CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC,
         };
 
-        if server.trim().is_empty() || login.trim().is_empty() {
-            return Ok(None);
-        }
+        let Ok((sc, acc)) = validate_credential_key(ns, scope, account) else { return Ok(None); };
 
-        let target = to_wide_null(&target_key(server, login));
+        let target = to_wide_null(&target_key(ns, sc, acc));
         let mut raw_ptr: *mut CREDENTIALW = ptr::null_mut();
         let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut raw_ptr) };
 
         if ok == 0 {
             let err = unsafe { GetLastError() };
-            if err == ERROR_NOT_FOUND {
-                return Ok(None);
-            }
+            if err == ERROR_NOT_FOUND { return Ok(None); }
             return Err(ApiError::new(
                 "CRED_READ_FAILED",
                 format!("Windows Credential Manager read failed (code {err})."),
@@ -89,21 +93,20 @@ impl CredentialStorePort for WindowsCredentialStore {
             } else {
                 std::slice::from_raw_parts(cred.CredentialBlob, cred.CredentialBlobSize as usize)
             };
-            let text = String::from_utf8(bytes.to_vec()).map_err(|_| {
-                ApiError::new("CRED_DECODE_ERROR", "Stored credential is not valid UTF-8.")
-            });
+            let text = String::from_utf8(bytes.to_vec())
+                .map_err(|_| ApiError::new("CRED_DECODE_ERROR", "Stored credential is not valid UTF-8."));
             CredFree(raw_ptr.cast());
             text?
         };
-
         Ok(Some(password))
     }
 
-    fn delete_password(&self, server: &str, login: &str) -> Result<(), ApiError> {
+    fn delete_secret(&self, ns: CredentialNamespace, scope: &str, account: &str) -> Result<(), ApiError> {
         use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_FOUND};
         use windows_sys::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
 
-        let target = to_wide_null(&target_key(server, login));
+        let Ok((sc, acc)) = validate_credential_key(ns, scope, account) else { return Ok(()); };
+        let target = to_wide_null(&target_key(ns, sc, acc));
         let ok = unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) };
         if ok == 0 {
             let err = unsafe { GetLastError() };
@@ -120,22 +123,37 @@ impl CredentialStorePort for WindowsCredentialStore {
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 impl CredentialStorePort for WindowsCredentialStore {
-    fn save_password(&self, server: &str, login: &str, password: &str) -> Result<(), ApiError> {
-        super::unix_credentials::save_password(server, login, password)
+    fn save_secret(&self, ns: CredentialNamespace, scope: &str, account: &str, password: &str) -> Result<(), ApiError> {
+        super::unix_credentials::save_secret(ns, scope, account, password)
     }
-    fn load_password(&self, server: &str, login: &str) -> Result<Option<String>, ApiError> {
-        super::unix_credentials::load_password(server, login)
+    fn load_secret(&self, ns: CredentialNamespace, scope: &str, account: &str) -> Result<Option<String>, ApiError> {
+        super::unix_credentials::load_secret(ns, scope, account)
     }
-    fn delete_password(&self, server: &str, login: &str) -> Result<(), ApiError> {
-        super::unix_credentials::delete_password(server, login)
+    fn delete_secret(&self, ns: CredentialNamespace, scope: &str, account: &str) -> Result<(), ApiError> {
+        super::unix_credentials::delete_secret(ns, scope, account)
     }
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 impl CredentialStorePort for WindowsCredentialStore {
-    fn save_password(&self, _: &str, _: &str, _: &str) -> Result<(), ApiError> {
+    fn save_secret(&self, _: CredentialNamespace, _: &str, _: &str, _: &str) -> Result<(), ApiError> {
         Err(ApiError::new("UNSUPPORTED_OS", "No native credential store is available on this OS."))
     }
-    fn load_password(&self, _: &str, _: &str) -> Result<Option<String>, ApiError> { Ok(None) }
-    fn delete_password(&self, _: &str, _: &str) -> Result<(), ApiError> { Ok(()) }
+    fn load_secret(&self, _: CredentialNamespace, _: &str, _: &str) -> Result<Option<String>, ApiError> { Ok(None) }
+    fn delete_secret(&self, _: CredentialNamespace, _: &str, _: &str) -> Result<(), ApiError> { Ok(()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_disjoint_target_keys_per_namespace() {
+        let mt5 = target_key(CredentialNamespace::Mt5, "Broker", "12345");
+        let ai = target_key(CredentialNamespace::AiProvider, "provider", "openai");
+        let data = target_key(CredentialNamespace::DataProvider, "provider", "finnhub");
+        assert_eq!(mt5, "TAVI:MT5:Broker:12345");
+        assert_eq!(ai, "TAVI:AI:provider:openai");
+        assert_eq!(data, "TAVI:DATA:provider:finnhub");
+    }
 }

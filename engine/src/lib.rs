@@ -15,7 +15,7 @@ use adapters::{
     mt5::supervisor::WindowsMt5Supervisor, mtf_cache::spawn_mtf_prewarm,
     platform::single_instance::{acquire_single_instance, SingleInstanceOutcome, SingleInstanceState},
     storage::sqlite_bar_warehouse::SqliteBarWarehouse, storage::sqlite_repo::SqliteWorkspaceRepo,
-    platform::tray::{ensure_main_window, setup_system_tray_with_retry},
+    platform::tray::{ensure_main_window, ensure_main_window_async, setup_system_tray_with_retry},
     voice::whisper_model_http::{serve_whisper_model_request, spawn_whisper_model_server},
     platform::win_autostart::WindowsAutostartAdapter, platform::win_credentials::WindowsCredentialStore, ws::server::spawn_ws_server,
 };
@@ -28,7 +28,9 @@ use handlers::{
     bridge_handler::{connect_mt5_account, delete_mt5_credentials, disconnect_mt5_account, fetch_economic_calendar, fetch_mt5_history, get_autostart_enabled, get_bridge_telemetry, get_mt5_symbols, get_risk_guards, install_mt5_ea, minimize_mt5_window, ping_mt5_bridge, search_mt5_symbols, set_autostart_enabled, show_mt5_window, subscribe_mt5_stream, update_risk_guards},
     chat_handler::{cancel_ai_chat_stream, delete_ai_api_key, get_ai_chat_settings, save_ai_api_key, save_ai_chat_config, send_ai_chat_message, submit_ai_chat_question_answer, test_ai_connection, ChatRuntimeState},
     data_source_handler::{delete_data_source_api_key, fetch_market_history, get_brand_logo, get_data_source_settings, save_data_source_api_key, save_data_source_settings, search_market_symbols, subscribe_market_stream, test_data_source_connection, DataSourceRuntimeState},
-    order_handler::{cancel_broker_order, close_broker_position, modify_broker_position, submit_broker_order, sync_mt5_deals},
+    order_handler::{cancel_broker_order, clear_broker_trade_rules, close_broker_position, modify_broker_order, modify_broker_position, set_broker_trade_rules, submit_broker_order, sync_mt5_deals},
+    popout_dock_tracker::{clear_drag_state, on_popout_moved},
+    popout_window_handler::{begin_popout_drag, dock_popout_window, end_popout_drag, open_chart_popout_window, relay_window_sync, set_popout_always_on_top},
     terminal_handler::{calculate_lot_size, detect_mt5_terminals, pick_mt5_folder, save_exported_file, scan_mt5_folder, set_close_to_tray, set_window_mode, AppState},
     updater_handler::{check_app_update, install_app_update, open_external_url, PendingUpdateState},
     voice_handler::{cancel_local_whisper_download, delete_local_whisper_model, download_local_whisper_model, get_local_whisper_status, VoiceDownloadState},
@@ -71,14 +73,11 @@ pub fn run() {
             // Register system tray icon first so `--background` boot appears in the notification area immediately,
             // before SQLite I/O or Chromium WebView2 initialization.
             setup_system_tray_with_retry(app.handle());
-            let instance_handle = instance_guard.map(|guard| {
+            if let Some(ref handle) = instance_guard {
                 let wake_handle = app.handle().clone();
-                guard.spawn_listener(move || {
-                    let inner = wake_handle.clone();
-                    let _ = wake_handle.run_on_main_thread(move || { let _ = ensure_main_window(&inner, true); });
-                })
-            });
-            app.manage(SingleInstanceState(Mutex::new(instance_handle)));
+                handle.attach_show_handler(move || { ensure_main_window_async(&wake_handle, true); });
+            }
+            app.manage(SingleInstanceState(Mutex::new(instance_guard)));
 
             let app_dir = app.path().app_data_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
             let repo: Arc<dyn WorkspaceRepositoryPort> = Arc::new(
@@ -89,6 +88,8 @@ pub fn run() {
 
             let supervisor = Arc::new(WindowsMt5Supervisor::with_state_dir(app_dir.clone()));
             let bridge = Arc::new(Mt5BridgeServer::default());
+            bridge.publish_auth_token();
+            supervisor.set_bridge_token(bridge.auth_token().to_string());
             let agent_hub = Arc::new(AgentHub::default());
             let alert_engine = Arc::new(AlertEngine::open(app_dir.join("alerts.json")));
             agent_hub.set_snapshot_dir(app_dir.join("snapshots"));
@@ -180,43 +181,39 @@ pub fn run() {
                 let win_handle = app.handle().clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(120));
-                    let inner = win_handle.clone();
-                    let _ = win_handle.run_on_main_thread(move || { let _ = ensure_main_window(&inner, false); });
+                    let _ = ensure_main_window(&win_handle, false);
                 });
             } else {
                 ensure_main_window(app.handle(), true)?;
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
-                    let wants_tray = window
-                        .try_state::<AppState>()
-                        .map(|s| s.close_to_tray.load(Ordering::Relaxed))
-                        .unwrap_or(true);
-                    #[cfg(target_os = "linux")]
-                    let hide = wants_tray
-                        && window.app_handle().tray_by_id("tavi-tray").is_some()
-                        && has_linux_tray_host();
-                    #[cfg(not(target_os = "linux"))]
-                    let hide = wants_tray;
-                    if hide {
-                        api.prevent_close();
-                        let _ = window.hide();
-                    }
-                }
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                let wants_tray = window.try_state::<AppState>().map(|s| s.close_to_tray.load(Ordering::Relaxed)).unwrap_or(true);
+                #[cfg(target_os = "linux")]
+                let hide = wants_tray && window.app_handle().tray_by_id("tavi-tray").is_some() && has_linux_tray_host();
+                #[cfg(not(target_os = "linux"))]
+                let hide = wants_tray;
+                if hide { api.prevent_close(); let _ = window.hide(); }
+                else { for (lbl, pop) in window.app_handle().webview_windows() { if lbl.starts_with("chart-popout-") { let _ = pop.close(); } } }
             }
+            tauri::WindowEvent::Moved(pos) => on_popout_moved(window, *pos),
+            tauri::WindowEvent::Destroyed if window.label().starts_with("chart-popout-") => {
+                clear_drag_state(window.app_handle(), window.label());
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             calculate_lot_size, detect_mt5_terminals, pick_mt5_folder, save_exported_file, scan_mt5_folder, set_close_to_tray, set_window_mode,
+            open_chart_popout_window, set_popout_always_on_top, dock_popout_window, begin_popout_drag, end_popout_drag, relay_window_sync,
             check_app_update, install_app_update, open_external_url,
             load_price_alerts, upsert_price_alert, delete_price_alert, toggle_price_alert, clear_alert_logs, test_desktop_alert,
             get_bridge_telemetry, get_mt5_symbols, search_mt5_symbols, fetch_economic_calendar, fetch_mt5_history,
             subscribe_mt5_stream, connect_mt5_account, disconnect_mt5_account, delete_mt5_credentials, install_mt5_ea,
             show_mt5_window, minimize_mt5_window, ping_mt5_bridge, get_risk_guards, update_risk_guards,
             get_autostart_enabled, set_autostart_enabled,
-            submit_broker_order, modify_broker_position, close_broker_position, cancel_broker_order, sync_mt5_deals,
+            submit_broker_order, modify_broker_position, close_broker_position, modify_broker_order, cancel_broker_order, set_broker_trade_rules, clear_broker_trade_rules, sync_mt5_deals,
             load_workspace_snapshot, upsert_drawing, delete_drawing, clear_symbol_drawings,
             insert_trade_history, upsert_journal_entry, delete_journal_entry,
             get_market_context, get_agent_telemetry, update_agent_config, propose_ghost_setup, clear_ghost_setup,
@@ -239,8 +236,11 @@ pub fn run() {
                 }
             }
             #[cfg(target_os = "macos")]
-            tauri::RunEvent::Reopen { has_visible_windows: false, .. } => {
-                let _ = ensure_main_window(app_handle, true);
+            tauri::RunEvent::Reopen { has_visible_windows, .. } => {
+                let main_hidden = app_handle.get_webview_window("main").is_none_or(|w| !w.is_visible().unwrap_or(false));
+                if !has_visible_windows || main_hidden {
+                    ensure_main_window_async(app_handle, true);
+                }
             }
             _ => {}
         });
